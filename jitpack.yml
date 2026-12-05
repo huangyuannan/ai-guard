@@ -1,0 +1,4 @@
+# JitPack 构建配置：默认 JDK 8 无法编译 boot3 starter（--release 17），切换到 JDK 17
+before_install:
+  - sdk install java 17.0.2-open
+  - sdk use java 17.0.2-open
