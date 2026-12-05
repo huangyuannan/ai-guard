@@ -1,8 +1,13 @@
 # ai-guard
 
+[![build matrix](https://github.com/huangyuannan/ai-guard/actions/workflows/build-matrix.yml/badge.svg)](https://github.com/huangyuannan/ai-guard/actions/workflows/build-matrix.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+
 面向 Java 后端的 **AI 接口安全护栏插件**：为调用大模型的应用提供提示词注入检测、输出泄露审计、金融合规/诱导检测、滑动窗口限流、自动封禁、审计脱敏、指标与告警能力。
 
 纯 Java 8 核心（零 Spring 依赖）+ Spring Boot 3 / Boot 2 双适配层 + 可选 Redis 分布式后端。
+
+> 仓库：<https://github.com/huangyuannan/ai-guard>。尚未发布到 Maven Central，按下方「快速开始」从源码构建安装。
 
 ## 功能一览
 
@@ -45,7 +50,7 @@
 </dependency>
 ```
 
-> 本地构建安装：在仓库根执行 `mvn -f ai-guard/pom.xml clean install`。
+> 本地构建安装：在仓库根执行 `mvn clean install`，产物即安装到本地 Maven 仓库供上述坐标引用。
 
 ### 2. 最小配置
 
@@ -273,7 +278,7 @@ GuardVerdict v = guard.checkInput(text, "/my/path", userId, ip);
 
 ### 审计
 
-实现 `AuditRecorder` SPI 落库（参考 c-app backend 的 JdbcAuditRecorder + 90 天保留清理）。事件类型含 `INPUT_BLOCK` / `OUTPUT_BLOCK` / `AUTO_BAN` / `INPUT_INDUCTION` 等，snippet 已自动 PII 打码。
+实现 `AuditRecorder` SPI 落库（典型实现：JDBC 写入审计表 + 定时保留期清理，如 90 天）。事件类型含 `INPUT_BLOCK` / `OUTPUT_BLOCK` / `AUTO_BAN` / `INPUT_INDUCTION` 等，snippet 已自动 PII 打码。
 
 ### 告警
 
@@ -308,12 +313,12 @@ input:
 ## 测试与 CI
 
 ```bash
-mvn -f ai-guard/pom.xml clean install          # 全量单测
+mvn clean install          # 全量单测
 ```
 
 - **Redis 集成测试**：本机有 Redis（默认 127.0.0.1:6379，可用 `-Dai.guard.test.redis.host/port` 覆盖）时真实执行 `RedisIntegrationTest` 12 个用例；不可达时整类自动跳过，构建不误红。另有 `RedisFailOpenTest` 5 个降级用例无需 Redis、任何环境恒执行。
 - **starter 真实装配回归**：boot2/boot3 各有 LiveWiringTest，直连 Redis 断言超限真的 429（防连接池配置类 bug 静默 fail-open）。
-- **CI 矩阵**：仓库根 `.github/workflows/ai-guard-matrix.yml`（JDK 11/17/21 × 模块 + `redis:7` service）；本地等价脚本 `ai-guard/build-matrix.ps1`。
+- **CI 矩阵**：仓库根 `.github/workflows/build-matrix.yml`（JDK 11/17/21 × 模块 + `redis:7` service）；本地等价脚本 `build-matrix.ps1`。
 
 ## 部署建议
 
@@ -324,4 +329,4 @@ mvn -f ai-guard/pom.xml clean install          # 全量单测
 
 ## License
 
-[MIT](../LICENSE)
+[MIT](LICENSE)
