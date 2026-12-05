@@ -40,7 +40,16 @@
 
 ## 快速开始
 
-### 1. 引入 starter（Boot 3 示例）
+### 1. 引入 starter（按 Spring Boot / Java 版本二选一）
+
+两个 starter 功能完全等价，按运行环境选其一：
+
+| 你的环境 | 依赖 artifactId | Servlet 命名空间 | 自动装配注册方式 |
+|---|---|---|---|
+| Spring Boot **3.2+ / Java 17+** | `ai-guard-spring-boot-starter` | `jakarta.servlet` | `META-INF/spring/...AutoConfiguration.imports` |
+| Spring Boot **2.7 / Java 8+** | `ai-guard-boot2-starter` | `javax.servlet` | `META-INF/spring.factories` |
+
+**Boot 3（Java 17+）：**
 
 ```xml
 <dependency>
@@ -50,6 +59,18 @@
 </dependency>
 ```
 
+**Boot 2.7（Java 8+）：**
+
+```xml
+<dependency>
+  <groupId>com.tradediary</groupId>
+  <artifactId>ai-guard-boot2-starter</artifactId>
+  <version>0.1.0</version>
+</dependency>
+```
+
+> 两者的 `ai.guard.*` 配置项、`AiGuard` API、SPI（`UserIdResolver` / `AuditRecorder` / `AlertNotifier` / `InjectionJudge`）**完全一致**，差异仅在依赖坐标与运行基线（JDK 版本 / Servlet 命名空间）；升级或迁移 Boot 版本时只需替换 artifactId，业务代码与配置零改动。
+>
 > 本地构建安装：在仓库根执行 `mvn clean install`，产物即安装到本地 Maven 仓库供上述坐标引用。
 
 ### 2. 最小配置
