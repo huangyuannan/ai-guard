@@ -234,8 +234,9 @@ class RedisIntegrationTest {
 
   @Test
   void banKeyFormatMatchesCore() {
-    // BanStore.banKey 静态约定：ip:userId 或 ip:anon
+    // BanStore.banKey 静态约定：ip:userId（userId>=0 为合法用户）或 ip:anon（userId<0 为匿名）
     assertEquals("10.0.0.1:42", com.tradediary.aiguard.ban.BanStore.banKey("10.0.0.1", 42));
-    assertEquals("10.0.0.1:anon", com.tradediary.aiguard.ban.BanStore.banKey("10.0.0.1", 0));
+    assertEquals("10.0.0.1:0", com.tradediary.aiguard.ban.BanStore.banKey("10.0.0.1", 0));
+    assertEquals("10.0.0.1:anon", com.tradediary.aiguard.ban.BanStore.banKey("10.0.0.1", -1));
   }
 }
