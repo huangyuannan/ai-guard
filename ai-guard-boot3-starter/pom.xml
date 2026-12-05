@@ -1,0 +1,101 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+
+  <parent>
+    <groupId>org.springframework.boot</groupId>
+    <artifactId>spring-boot-starter-parent</artifactId>
+    <version>3.2.12</version>
+    <relativePath/>
+  </parent>
+
+  <!-- artifactId 保持不变：backend 等既有消费方按坐标 com.tradediary:ai-guard-spring-boot-starter:0.1.0 零改动升级 -->
+  <groupId>com.tradediary</groupId>
+  <artifactId>ai-guard-spring-boot-starter</artifactId>
+  <version>0.1.0</version>
+  <packaging>jar</packaging>
+  <description>AI 接口安全护栏 Spring Boot 3 适配层：能力在 ai-guard-core，本模块只做自动装配与 Servlet 过滤器</description>
+
+  <properties>
+    <java.version>17</java.version>
+    <maven.compiler.release>17</maven.compiler.release>
+    <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+  </properties>
+
+  <dependencies>
+    <dependency>
+      <groupId>com.tradediary</groupId>
+      <artifactId>ai-guard-core</artifactId>
+      <version>0.1.0</version>
+    </dependency>
+    <!-- Redis 分布式限流/封禁：optional，仅当应用启用 ai.guard.redis.enabled 时装配 -->
+    <dependency>
+      <groupId>com.tradediary</groupId>
+      <artifactId>ai-guard-redis</artifactId>
+      <version>0.1.0</version>
+      <optional>true</optional>
+    </dependency>
+    <!-- optional 的 jedis 不会传递过来，但本模块 auto-config 编译需要 -->
+    <dependency>
+      <groupId>redis.clients</groupId>
+      <artifactId>jedis</artifactId>
+      <version>5.1.0</version>
+      <optional>true</optional>
+    </dependency>
+    <!-- Micrometer 指标适配：optional，仅当应用同时具备 micrometer（actuator）时装配 -->
+    <dependency>
+      <groupId>com.tradediary</groupId>
+      <artifactId>ai-guard-micrometer</artifactId>
+      <version>0.1.0</version>
+      <optional>true</optional>
+    </dependency>
+    <!-- optional 的 micrometer-core 不会传递过来，但本模块 auto-config 编译需要（版本由 parent 管理） -->
+    <dependency>
+      <groupId>io.micrometer</groupId>
+      <artifactId>micrometer-core</artifactId>
+      <optional>true</optional>
+    </dependency>
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-autoconfigure</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.slf4j</groupId>
+      <artifactId>slf4j-api</artifactId>
+    </dependency>
+    <!-- rules-file YAML 解析：optional，core 内优雅降级不加载文件 -->
+    <dependency>
+      <groupId>org.yaml</groupId>
+      <artifactId>snakeyaml</artifactId>
+      <optional>true</optional>
+    </dependency>
+    <!-- Web 相关依赖设为 optional：非 Web 应用引入本包也不会被迫拉入 MVC/servlet -->
+    <dependency>
+      <groupId>org.springframework</groupId>
+      <artifactId>spring-web</artifactId>
+      <optional>true</optional>
+    </dependency>
+    <dependency>
+      <groupId>org.springframework</groupId>
+      <artifactId>spring-webmvc</artifactId>
+      <optional>true</optional>
+    </dependency>
+    <dependency>
+      <groupId>jakarta.servlet</groupId>
+      <artifactId>jakarta.servlet-api</artifactId>
+      <scope>provided</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-configuration-processor</artifactId>
+      <optional>true</optional>
+    </dependency>
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-test</artifactId>
+      <scope>test</scope>
+    </dependency>
+  </dependencies>
+</project>

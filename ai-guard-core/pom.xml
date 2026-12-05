@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+
+  <parent>
+    <groupId>com.tradediary</groupId>
+    <artifactId>ai-guard-parent</artifactId>
+    <version>0.1.0</version>
+    <relativePath>../pom.xml</relativePath>
+  </parent>
+
+  <!-- 纯 Java 8 核心库：零 Spring 依赖，供 Boot3/Boot2 适配层及非 Spring 老系统直接复用。
+       parent 是聚合 POM（无任何 Boot parent、不引入 Spring），只集中管理依赖/插件版本。 -->
+  <artifactId>ai-guard-core</artifactId>
+  <packaging>jar</packaging>
+  <description>AI 安全护栏核心：prompt injection 检测 / 输出泄露审计 / 限流 / 自动封禁 / 审计（纯 Java 8）</description>
+
+  <properties>
+    <maven.compiler.release>8</maven.compiler.release>
+    <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+  </properties>
+
+  <dependencies>
+    <dependency>
+      <groupId>org.slf4j</groupId>
+      <artifactId>slf4j-api</artifactId>
+    </dependency>
+    <!-- rules-file YAML 解析：optional，缺失时优雅降级不加载文件 -->
+    <dependency>
+      <groupId>org.yaml</groupId>
+      <artifactId>snakeyaml</artifactId>
+      <optional>true</optional>
+    </dependency>
+    <dependency>
+      <groupId>org.junit.jupiter</groupId>
+      <artifactId>junit-jupiter</artifactId>
+      <scope>test</scope>
+    </dependency>
+  </dependencies>
+</project>

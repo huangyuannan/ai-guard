@@ -1,0 +1,4 @@
+org.springframework.boot.autoconfigure.EnableAutoConfiguration=\
+com.tradediary.aiguard.config.AiGuardAutoConfiguration,\
+com.tradediary.aiguard.config.AiGuardRedisAutoConfiguration,\
+com.tradediary.aiguard.config.AiGuardMetricsAutoConfiguration

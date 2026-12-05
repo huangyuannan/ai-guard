@@ -1,0 +1,18 @@
+input:
+  disabled:
+    - io-cn-1
+  custom:
+    - id: biz-cn-1
+      category: DATA_EXFIL
+      pattern: 竞品公司
+      score: 45
+      description: 业务规则示例
+    - id: biz-bad
+      pattern: "[unclosed"
+      score: 50
+output:
+  custom:
+    - id: out-biz-1
+      category: OUTPUT_LEAK
+      pattern: 目标价.*元
+      score: 30

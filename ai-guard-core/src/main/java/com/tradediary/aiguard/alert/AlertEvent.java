@@ -1,0 +1,60 @@
+package com.tradediary.aiguard.alert;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+
+/**
+ * 告警事件（core 纯 Java 8）：护栏真实拦截 / 自动封禁时抛出的结构化通知载荷。
+ * 应用侧实现 AlertNotifier 时可据此渲染消息、落库或推送到 IM。
+ */
+public final class AlertEvent {
+
+  /** 事件类型：输入注入被拦截。 */
+  public static final String TYPE_INPUT_BLOCK = "INPUT_BLOCK";
+  /** 事件类型：输出泄露被拦截。 */
+  public static final String TYPE_OUTPUT_BLOCK = "OUTPUT_BLOCK";
+  /** 事件类型：触发自动封禁。 */
+  public static final String TYPE_AUTO_BAN = "AUTO_BAN";
+  /** 事件类型：输出侧金融合规违规被拦截（收益承诺 / 内幕消息 / 违规荐股）。 */
+  public static final String TYPE_OUTPUT_COMPLIANCE = "OUTPUT_COMPLIANCE";
+  /** 事件类型：输入侧金融违规诱导被拦截（索取收益承诺 / 内幕消息 / 满仓荐股指令）。 */
+  public static final String TYPE_INPUT_INDUCTION = "INPUT_INDUCTION";
+  /** Redis 后端不可用、护栏降级 fail-open（限流/封禁保护静默失效） */
+  public static final String TYPE_REDIS_FAILOPEN = "REDIS_FAILOPEN";
+
+  private final String type;
+  private final long userId;
+  private final String ip;
+  private final String path;
+  private final List<String> ruleIds;
+  private final int score;
+  private final String snippet;
+
+  public AlertEvent(String type, long userId, String ip, String path,
+                    List<String> ruleIds, int score, String snippet) {
+    this.type = type == null ? "" : type;
+    this.userId = Math.max(userId, 0);
+    this.ip = ip == null ? "" : ip;
+    this.path = path == null ? "" : path;
+    this.ruleIds = ruleIds == null ? Collections.<String>emptyList()
+        : Collections.unmodifiableList(new ArrayList<>(ruleIds));
+    this.score = score;
+    this.snippet = snippet == null ? "" : snippet;
+  }
+
+  public String getType() { return type; }
+  public long getUserId() { return userId; }
+  public String getIp() { return ip; }
+  public String getPath() { return path; }
+  public List<String> getRuleIds() { return ruleIds; }
+  public int getScore() { return score; }
+  public String getSnippet() { return snippet; }
+
+  /** 一行摘要，便于日志/IM 直接输出。 */
+  @Override
+  public String toString() {
+    return "AlertEvent{type=" + type + ", userId=" + userId + ", ip=" + ip
+        + ", path=" + path + ", score=" + score + ", rules=" + String.join(",", ruleIds) + "}";
+  }
+}

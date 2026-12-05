@@ -1,0 +1,57 @@
+# ai-guard 多 JDK 构建矩阵：验证 Java 8 目标字节码 + Boot 2/Boot 3 双适配层
+# 在 JDK 11/17/21 下的可编译、可测试性；Redis 集成测试由 services 提供真实实例。
+#
+# 说明：core/redis/micrometer 用 maven.compiler.release=8，而 --release 参数
+# 要求 JDK 9+（JDK 8 无法使用该配置），故矩阵从 11 起步；release=8 在 11+ 上
+# 编译既产出 Java 8 字节码、又强制只用 JDK 8 API，比 JDK 8 本机编译校验更严。
+name: build matrix
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - jdk: 11
+            # Boot 3 适配层要求 Java 17，JDK 11 只构建其余四个模块
+            modules: '-pl ai-guard-core,ai-guard-redis,ai-guard-micrometer,ai-guard-boot2-starter'
+          - jdk: 17
+            modules: ''
+          - jdk: 21
+            modules: ''
+    services:
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK ${{ matrix.jdk }}
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ matrix.jdk }}
+          cache: maven
+
+      - name: Build & test
+        # RedisIntegrationTest 探测 127.0.0.1:6379（上面 services 已提供）即真实执行；
+        # 探测失败会自动跳过，不会误红
+        run: mvn -B clean install ${{ matrix.modules }}
+
+      - name: Upload surefire reports on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: surefire-jdk${{ matrix.jdk }}
+          path: '**/target/surefire-reports/'

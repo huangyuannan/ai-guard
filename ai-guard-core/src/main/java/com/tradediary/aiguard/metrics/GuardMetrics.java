@@ -1,0 +1,33 @@
+package com.tradediary.aiguard.metrics;
+
+/**
+ * 护栏运行时指标出口（core 只定义接口，零 Micrometer/Spring 依赖）。
+ * 应用侧按需装配实现（如 ai-guard-micrometer），未装配时为 NoopGuardMetrics（零开销）。
+ * 实现约定：方法内不得向调用方抛异常——指标失败不能影响护栏判定。
+ */
+public interface GuardMetrics {
+
+  /** 输入检测结论计数：action = PASS/WARN/DRY_RUN/BLOCK。 */
+  void recordInput(String action);
+
+  /** 输出审计结论计数：action = PASS/WARN/AUDIT/REPLACE/BLOCK。 */
+  void recordOutput(String action);
+
+  /** 限流拒绝（429）计数。 */
+  void recordRateLimitReject();
+
+  /** 封禁事件计数：event = BAN（触发封禁）/ BLOCK（封禁期内被拒）。 */
+  void recordBan(String event);
+
+  /** LLM 二次判定计数：action = confirm（判攻击）/ clear（判良性）/ error（无法判定）。default 保旧实现不破。 */
+  default void recordJudge(String action) { }
+
+  /** 输出侧金融合规检测计数：action = WARN/DRY_RUN/SANITIZE/REPLACE/BLOCK。default 保旧实现不破。 */
+  default void recordCompliance(String action) { }
+
+  /** 输入侧金融诱导检测计数：action = WARN/DRY_RUN/BLOCK。default 保旧实现不破。 */
+  default void recordInduction(String action) { }
+
+  /** Redis fail-open 降级计数：op = rate-limit/ban-check/ban-record 等。护栏保护静默失效的唯一可观测信号。 */
+  default void recordRedisFailOpen(String op) { }
+}

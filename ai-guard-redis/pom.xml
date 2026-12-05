@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+
+  <parent>
+    <groupId>com.tradediary</groupId>
+    <artifactId>ai-guard-parent</artifactId>
+    <version>0.1.0</version>
+    <relativePath>../pom.xml</relativePath>
+  </parent>
+
+  <!-- Redis 分布式限流/封禁实现：纯 Java 8 + Jedis，零 Spring 依赖。 -->
+  <artifactId>ai-guard-redis</artifactId>
+  <packaging>jar</packaging>
+  <description>AI 安全护栏 Redis 实现：分布式滑动窗口限流与封禁状态共享（Jedis + Lua 原子脚本，fail-open）</description>
+
+  <properties>
+    <maven.compiler.release>8</maven.compiler.release>
+    <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+  </properties>
+
+  <dependencies>
+    <dependency>
+      <groupId>com.tradediary</groupId>
+      <artifactId>ai-guard-core</artifactId>
+    </dependency>
+    <!-- compile 作用域：应用经本模块传递获得 jedis。
+         注意：Boot 2.7 消费方的 spring-boot-dependencies BOM 会把 jedis 管到 4.2.x，
+         如需锁定 5.1 请在应用侧覆盖 <jedis.version> 属性（本库兼容 4.2/5.1 API 子集） -->
+    <dependency>
+      <groupId>redis.clients</groupId>
+      <artifactId>jedis</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.slf4j</groupId>
+      <artifactId>slf4j-api</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.junit.jupiter</groupId>
+      <artifactId>junit-jupiter</artifactId>
+      <scope>test</scope>
+    </dependency>
+  </dependencies>
+</project>

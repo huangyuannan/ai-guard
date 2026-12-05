@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+
+  <parent>
+    <groupId>com.tradediary</groupId>
+    <artifactId>ai-guard-parent</artifactId>
+    <version>0.1.0</version>
+    <relativePath>../pom.xml</relativePath>
+  </parent>
+
+  <!-- Micrometer 指标适配层：纯 Java 8，只依赖 micrometer-core，零 Spring。
+       未引入 micrometer 的应用不受影响（core 侧默认 NoopGuardMetrics 零开销）。 -->
+  <artifactId>ai-guard-micrometer</artifactId>
+  <packaging>jar</packaging>
+  <description>AI 安全护栏 Micrometer 指标适配：把 GuardMetrics 事件转为 Counter（兼容 micrometer 1.9/1.12）</description>
+
+  <properties>
+    <maven.compiler.release>8</maven.compiler.release>
+    <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+  </properties>
+
+  <dependencies>
+    <dependency>
+      <groupId>com.tradediary</groupId>
+      <artifactId>ai-guard-core</artifactId>
+    </dependency>
+    <!-- optional：不把 micrometer-core 强推给消费方（Boot 应用由 actuator 自带对应版本，
+         本实现只用 1.9/1.12 稳定 API 交集） -->
+    <dependency>
+      <groupId>io.micrometer</groupId>
+      <artifactId>micrometer-core</artifactId>
+      <optional>true</optional>
+    </dependency>
+    <dependency>
+      <groupId>org.junit.jupiter</groupId>
+      <artifactId>junit-jupiter</artifactId>
+      <scope>test</scope>
+    </dependency>
+  </dependencies>
+</project>

@@ -1,0 +1,15 @@
+# Maven 构建产物
+target/
+
+# IDE
+.idea/
+*.iml
+.vscode/
+
+# 系统与日志
+*.log
+*.class
+.DS_Store
+
+# 评估脚本含生产服务器信息，不入库
+eval/

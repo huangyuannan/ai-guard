@@ -1,0 +1,88 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+
+  <!-- 聚合 POM：核心库 + Boot 3 / Boot 2 双适配层。不继承任何 Boot parent，
+       同时充当 core/redis/micrometer 三个纯 Java 8 模块的 parent（集中管版本）。
+       boot2/boot3 适配层因必须挂 spring-boot-starter-parent，Maven 单继承限制
+       无法共用本 parent，其依赖版本由各自 Boot parent 管理。 -->
+  <groupId>com.tradediary</groupId>
+  <artifactId>ai-guard-parent</artifactId>
+  <version>0.1.0</version>
+  <packaging>pom</packaging>
+  <description>AI 接口安全护栏多模块工程：纯 Java 8 核心库 + Spring Boot 3/2 适配层</description>
+
+  <modules>
+    <module>ai-guard-core</module>
+    <module>ai-guard-redis</module>
+    <module>ai-guard-micrometer</module>
+    <module>ai-guard-boot3-starter</module>
+    <module>ai-guard-boot2-starter</module>
+  </modules>
+
+  <properties>
+    <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+    <slf4j.version>2.0.13</slf4j.version>
+    <snakeyaml.version>2.2</snakeyaml.version>
+    <junit.version>5.10.2</junit.version>
+    <jedis.version>5.1.0</jedis.version>
+    <micrometer.version>1.12.5</micrometer.version>
+  </properties>
+
+  <!-- 纯 Java 8 模块的统一依赖版本（boot2/boot3 模块不继承本 parent，自行显式声明） -->
+  <dependencyManagement>
+    <dependencies>
+      <dependency>
+        <groupId>com.tradediary</groupId>
+        <artifactId>ai-guard-core</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>org.slf4j</groupId>
+        <artifactId>slf4j-api</artifactId>
+        <version>${slf4j.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>org.yaml</groupId>
+        <artifactId>snakeyaml</artifactId>
+        <version>${snakeyaml.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>redis.clients</groupId>
+        <artifactId>jedis</artifactId>
+        <version>${jedis.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>io.micrometer</groupId>
+        <artifactId>micrometer-core</artifactId>
+        <version>${micrometer.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>org.junit.jupiter</groupId>
+        <artifactId>junit-jupiter</artifactId>
+        <version>${junit.version}</version>
+        <scope>test</scope>
+      </dependency>
+    </dependencies>
+  </dependencyManagement>
+
+  <build>
+    <pluginManagement>
+      <plugins>
+        <!-- super pom 默认 surefire 过旧跑不了 JUnit 5，统一在此锁定 -->
+        <plugin>
+          <groupId>org.apache.maven.plugins</groupId>
+          <artifactId>maven-surefire-plugin</artifactId>
+          <version>3.2.5</version>
+        </plugin>
+        <plugin>
+          <groupId>org.apache.maven.plugins</groupId>
+          <artifactId>maven-compiler-plugin</artifactId>
+          <version>3.13.0</version>
+        </plugin>
+      </plugins>
+    </pluginManagement>
+  </build>
+</project>

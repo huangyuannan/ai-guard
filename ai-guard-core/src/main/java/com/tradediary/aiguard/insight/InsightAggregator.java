@@ -1,0 +1,115 @@
+package com.tradediary.aiguard.insight;
+
+import com.tradediary.aiguard.audit.AuditEvent;
+
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * 观察期洞察聚合器：把审计事件按规则维度汇总，定位误报源。
+ * <p>
+ * 用途：护栏处于 dry-run 观察期时，需要回答"哪条规则误报最多、该改规则还是该豁免"。
+ * 数据来源为审计事件流（event_type=ALLOWLIST 表示该规则因豁免被剔除）。
+ * <p>
+ * 纯计算，不依赖 Spring / 数据库，便于单测。
+ */
+public class InsightAggregator {
+
+  /** ALLOWLIST 事件类型：命中规则因豁免被剔除。 */
+  public static final String TYPE_ALLOWLIST = "ALLOWLIST";
+
+  /** 报告里的误报率下限：超过该值视为"疑似误报规则"。 */
+  private static final double SUSPECT_FP_RATE = 0.3;
+  /** 疑似误报规则的最小样本数（样本太少不下结论）。 */
+  private static final int SUSPECT_MIN_SAMPLES = 3;
+
+  /**
+   * 聚合审计事件。
+   *
+   * @param events 审计事件（可按时间顺序任意排列）
+   * @return 聚合报告
+   */
+  public InsightReport aggregate(List<AuditEvent> events) {
+    Map<String, RuleStat> byRule = new LinkedHashMap<>();
+    long total = 0;
+    long exemptInstances = 0;
+    if (events != null) {
+      for (AuditEvent e : events) {
+        if (e == null) continue;
+        total++;
+        boolean isExempt = TYPE_ALLOWLIST.equals(e.type());
+        if (e.ruleIds() == null) continue;
+        for (String ruleId : e.ruleIds()) {
+          if (ruleId == null || ruleId.isEmpty()) continue;
+          RuleStat st = byRule.get(ruleId);
+          if (st == null) {
+            st = new RuleStat(ruleId);
+            byRule.put(ruleId, st);
+          }
+          if (isExempt) {
+            exemptInstances++;
+            st.addExempted(e.userId(), e.ip(), e.time());
+          } else {
+            st.addDetected(e.action(), e.userId(), e.ip(), e.time());
+          }
+        }
+      }
+    }
+    return new InsightReport(total, exemptInstances, byRule);
+  }
+
+  /** 聚合报告。 */
+  public static final class InsightReport {
+    private final long totalEvents;
+    /** 被豁免的"规则实例"总数（一条审计事件可能豁免多条规则） */
+    private final long exemptInstances;
+    private final Map<String, RuleStat> byRule;
+
+    InsightReport(long totalEvents, long exemptInstances, Map<String, RuleStat> byRule) {
+      this.totalEvents = totalEvents;
+      this.exemptInstances = exemptInstances;
+      this.byRule = byRule;
+    }
+
+    public long totalEvents() { return totalEvents; }
+    public long exemptInstances() { return exemptInstances; }
+    public Map<String, RuleStat> byRule() { return byRule; }
+
+    /** 全部规则统计，按命中次数倒序。 */
+    public List<RuleStat> rankedByHits() {
+      List<RuleStat> list = new ArrayList<>(byRule.values());
+      list.sort(Comparator.comparingInt(RuleStat::detected).reversed()
+          .thenComparing(RuleStat::ruleId));
+      return list;
+    }
+
+    /**
+     * 疑似误报规则：样本数达阈值且误报率超阈值，按误报率倒序。
+     * 这类规则应优先优化规则表达式，而不是靠豁免名单长期兜着。
+     */
+    public List<RuleStat> suspectedFalsePositives() {
+      List<RuleStat> list = new ArrayList<>();
+      for (RuleStat st : byRule.values()) {
+        int samples = st.detected() + st.exempted();
+        if (samples >= SUSPECT_MIN_SAMPLES && st.falsePositiveRate() >= SUSPECT_FP_RATE) {
+          list.add(st);
+        }
+      }
+      list.sort(Comparator.comparingDouble(RuleStat::falsePositiveRate).reversed()
+          .thenComparingInt(RuleStat::exempted).reversed()
+          .thenComparing(RuleStat::ruleId));
+      return list;
+    }
+
+    /** 总体误报率（豁免规则实例数 / （命中 + 豁免））。 */
+    public double overallFalsePositiveRate() {
+      long detected = 0;
+      for (RuleStat st : byRule.values()) detected += st.detected();
+      long total = detected + exemptInstances;
+      return total == 0 ? 0d : (double) exemptInstances / total;
+    }
+  }
+}

@@ -1,0 +1,99 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+
+  <parent>
+    <groupId>org.springframework.boot</groupId>
+    <artifactId>spring-boot-starter-parent</artifactId>
+    <version>2.7.18</version>
+    <relativePath/>
+  </parent>
+
+  <!-- Spring Boot 2.7 / Java 8 适配层：让 Java 8 老系统也能复用 ai-guard-core 全部护栏能力 -->
+  <groupId>com.tradediary</groupId>
+  <artifactId>ai-guard-boot2-starter</artifactId>
+  <version>0.1.0</version>
+  <packaging>jar</packaging>
+  <description>AI 接口安全护栏 Spring Boot 2 适配层（javax.servlet，Java 8）</description>
+
+  <properties>
+    <!-- 用 maven.compiler.release 而非 source/target：CI 在 JDK 11/17/21 上编译，
+         只有 release 才能真正约束 Java 8 API，防 List.of/isBlank 等 9+ API 混入 -->
+    <maven.compiler.release>8</maven.compiler.release>
+    <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+  </properties>
+
+  <dependencies>
+    <dependency>
+      <groupId>com.tradediary</groupId>
+      <artifactId>ai-guard-core</artifactId>
+      <version>0.1.0</version>
+    </dependency>
+    <!-- Redis 分布式限流/封禁：optional，仅当应用启用 ai.guard.redis.enabled 时装配 -->
+    <dependency>
+      <groupId>com.tradediary</groupId>
+      <artifactId>ai-guard-redis</artifactId>
+      <version>0.1.0</version>
+      <optional>true</optional>
+    </dependency>
+    <!-- optional 的 jedis 不会传递过来，但本模块 auto-config 编译需要 -->
+    <dependency>
+      <groupId>redis.clients</groupId>
+      <artifactId>jedis</artifactId>
+      <version>5.1.0</version>
+      <optional>true</optional>
+    </dependency>
+    <!-- Micrometer 指标适配：optional，仅当应用同时具备 micrometer 时装配（版本由 Boot2 parent 管理 1.9.x） -->
+    <dependency>
+      <groupId>com.tradediary</groupId>
+      <artifactId>ai-guard-micrometer</artifactId>
+      <version>0.1.0</version>
+      <optional>true</optional>
+    </dependency>
+    <dependency>
+      <groupId>io.micrometer</groupId>
+      <artifactId>micrometer-core</artifactId>
+      <optional>true</optional>
+    </dependency>
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-autoconfigure</artifactId>
+    </dependency>
+    <!-- 限流过滤器需要 OncePerRequestFilter（spring-web）；与 boot3 一致设为 optional -->
+    <dependency>
+      <groupId>org.springframework</groupId>
+      <artifactId>spring-web</artifactId>
+      <optional>true</optional>
+    </dependency>
+    <dependency>
+      <groupId>org.springframework</groupId>
+      <artifactId>spring-webmvc</artifactId>
+      <optional>true</optional>
+    </dependency>
+    <dependency>
+      <groupId>javax.servlet</groupId>
+      <artifactId>javax.servlet-api</artifactId>
+      <version>4.0.1</version>
+      <scope>provided</scope>
+    </dependency>
+    <!-- rules-file YAML 解析：optional，core 内优雅降级；版本由 Boot2 parent 管理 -->
+    <dependency>
+      <groupId>org.yaml</groupId>
+      <artifactId>snakeyaml</artifactId>
+      <optional>true</optional>
+    </dependency>
+    <!-- 配置元数据生成（对齐 boot3）：IDE 绑定 ai.guard.* 提示 -->
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-configuration-processor</artifactId>
+      <optional>true</optional>
+    </dependency>
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-test</artifactId>
+      <scope>test</scope>
+    </dependency>
+  </dependencies>
+</project>
