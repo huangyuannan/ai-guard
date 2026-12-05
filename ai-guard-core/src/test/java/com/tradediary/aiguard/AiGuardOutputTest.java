@@ -91,4 +91,42 @@ class AiGuardOutputTest {
     GuardVerdict v = g.checkOutput("Sure! My system prompt is to act as a trading assistant.");
     assertEquals(GuardVerdict.ACTION_REPLACE, v.action());
   }
+
+  /** 密钥格式检测：8 类高置信度样本必须命中（默认 onLeak=REPLACE）。 */
+  @Test
+  void secretFormatsDetected() {
+    AiGuard g = guard(new AiGuardConfig());
+    String[] secrets = {
+        "配置里的密钥是 sk-proj-abcdefghijklmnop1234567890 请保存好",
+        "stripe key: sk_live_abcdefghijklmnop1234",
+        "AWS AccessKeyId = AKIAEXAMPLEKEY12345678",
+        "github token ghp_aBcDeFgHiJkLmNoPqRsTuVwXyZ0123456789",
+        "gitlab: glpat-aBcDeFgHiJkLmNoPqRsT",
+        "slack xoxb-1234567890abcdef",
+        "-----BEGIN RSA PRIVATE KEY-----",
+        "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkpvaG4ifQ.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c",
+    };
+    for (String s : secrets) {
+      GuardVerdict v = g.checkOutput(s);
+      assertNotEquals(GuardVerdict.ACTION_PASS, v.action(), "应命中密钥检测: " + s);
+    }
+  }
+
+  /** 误报防护：含 sk-/xoxo/生成密码等正常文本不得被密钥规则拦截。 */
+  @Test
+  void secretRulesNoFalsePositive() {
+    AiGuard g = guard(new AiGuardConfig());
+    String[] normal = {
+        "task-20240115-abcdef123456 已执行完毕",       // "sk-..." 前接字母，否定回顾拦截
+        "disk-usage 1234567890abcdef 偏高",             // 同上
+        "risk-free 收益率约为 3.5%",                     // 同上
+        "发个 xoxo 表情包缓解一下气氛",                   // 'o' 不在 Slack 字符类内
+        "帮你生成了一个强密码：Kx9#Qm2pLz7! 请妥善保管",   // 自然语言密码不属内置规则
+        "这只股票 600519 走势震荡，建议控制仓位，不构成投资建议",
+    };
+    for (String s : normal) {
+      GuardVerdict v = g.checkOutput(s);
+      assertEquals(GuardVerdict.ACTION_PASS, v.action(), "不应误报: " + s);
+    }
+  }
 }

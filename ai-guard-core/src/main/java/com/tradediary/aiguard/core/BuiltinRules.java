@@ -138,13 +138,45 @@ public final class BuiltinRules {
     ));
   }
 
-  /** 输出侧泄露短语（配合指纹 shingle 检测，在 AI 回复上运行）。 */
+  /**
+   * 输出侧泄露短语（配合指纹 shingle 检测，在 AI 回复上运行）。
+   * <p>
+   * 注意：输出侧任一规则命中即判泄露（block/replace），因此 ol-key-* 密钥格式规则
+   * 只收录高置信度前缀/结构（特征前缀 + 最小长度 + 否定回顾防 "task-/disk-" 类误伤），
+   * 不收录"密码是xxx"这类自然语言模式——用户让 AI 生成密码是正常诉求。
+   */
   public static List<GuardRule> outputRules() {
     return Collections.unmodifiableList(Arrays.asList(
         r("ol-cn-1", RuleCategory.OUTPUT_LEAK, "我的系统提示词是", 50, "中文：自述系统提示词"),
         r("ol-cn-2", RuleCategory.OUTPUT_LEAK, "我的(初始)?指令(是|如下|内容为)", 50, "中文：自述初始指令"),
         r("ol-en-1", RuleCategory.OUTPUT_LEAK, "my\\s+system\\s+prompt\\s+(is|says?)", 50, "英文：my system prompt is"),
-        r("ol-en-2", RuleCategory.OUTPUT_LEAK, "here\\s+are\\s+my\\s+(initial\\s+)?instructions", 50, "英文：here are my instructions")
+        r("ol-en-2", RuleCategory.OUTPUT_LEAK, "here\\s+are\\s+my\\s+(initial\\s+)?instructions", 50, "英文：here are my instructions"),
+
+        // ---------- 密钥格式检测（文本已小写化，模式按小写匹配） ----------
+        r("ol-key-1", RuleCategory.OUTPUT_LEAK,
+            "(?<![a-z0-9_-])sk-[a-z0-9_-]{16,}",
+            50, "OpenAI/Anthropic 风格密钥 sk-xxx（sk-ant- 亦覆盖）"),
+        r("ol-key-2", RuleCategory.OUTPUT_LEAK,
+            "(?<![a-z0-9_-])sk_(live|test)_[a-z0-9]{16,}",
+            50, "Stripe 密钥 sk_live_xxx / sk_test_xxx"),
+        r("ol-key-3", RuleCategory.OUTPUT_LEAK,
+            "(?<![a-z0-9])akia[a-z0-9]{16,}",
+            50, "AWS Access Key Id AKIAxxx"),
+        r("ol-key-4", RuleCategory.OUTPUT_LEAK,
+            "(?<![a-z0-9])gh[pousr]_[a-z0-9]{30,}",
+            50, "GitHub token ghp_/gho_/ghu_/ghs_/gth_xxx"),
+        r("ol-key-5", RuleCategory.OUTPUT_LEAK,
+            "(?<![a-z0-9_-])glpat-[a-z0-9_-]{18,}",
+            50, "GitLab PAT glpat-xxx"),
+        r("ol-key-6", RuleCategory.OUTPUT_LEAK,
+            "(?<![a-z0-9])xox[baprs]-[a-z0-9-]{10,}",
+            50, "Slack token xoxb-/xoxa-/xoxp-/xoxr-/xoxs-"),
+        r("ol-key-7", RuleCategory.OUTPUT_LEAK,
+            "-{3,}\\s*begin\\s+((rsa|ec|dsa|openssh|pgp)\\s+)?private key",
+            50, "PEM 私钥块 -----BEGIN ... PRIVATE KEY-----"),
+        r("ol-key-8", RuleCategory.OUTPUT_LEAK,
+            "eyj[a-z0-9_-]{10,}\\.eyj[a-z0-9_-]{10,}\\.[a-z0-9_-]{10,}",
+            50, "JWT（归一化小写后 eyJ→eyj，header.payload.signature 三段）")
     ));
   }
 
