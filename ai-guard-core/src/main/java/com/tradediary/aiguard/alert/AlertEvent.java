@@ -10,6 +10,9 @@ import java.util.List;
  */
 public final class AlertEvent {
 
+  /** snippet 最大长度兜底（即使调用方忘记截断也不会让大字段进通知链路）。 */
+  static final int MAX_SNIPPET_LENGTH = 500;
+
   /** 事件类型：输入注入被拦截。 */
   public static final String TYPE_INPUT_BLOCK = "INPUT_BLOCK";
   /** 事件类型：输出泄露被拦截。 */
@@ -40,7 +43,12 @@ public final class AlertEvent {
     this.ruleIds = ruleIds == null ? Collections.<String>emptyList()
         : Collections.unmodifiableList(new ArrayList<>(ruleIds));
     this.score = score;
-    this.snippet = snippet == null ? "" : snippet;
+    // 构造时强制截断，防止大字段进通知链路
+    if (snippet != null && snippet.length() > MAX_SNIPPET_LENGTH) {
+      this.snippet = snippet.substring(0, MAX_SNIPPET_LENGTH);
+    } else {
+      this.snippet = snippet == null ? "" : snippet;
+    }
   }
 
   public String getType() { return type; }

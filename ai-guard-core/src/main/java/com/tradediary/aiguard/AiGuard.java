@@ -138,37 +138,40 @@ public class AiGuard {
   }
 
   /**
-   * 豁免过滤：把命中列表按豁免名单拆成"保留"与"被豁免"两部分。
-   * 全部命中被豁免时保留部分为空（调用方按"无命中"放行）。
+   * 统一的"扫描后处理"：按豁免名单过滤命中，被豁免的规则记审计，返回过滤后的 hits。
+   * 消除 judge/checkInduction/checkCompliance/checkMultiTurn 四处各自调用 splitExempt + 豁免审计的重复。
+   * 全部命中被豁免时返回空列表（调用方应按"无命中"放行）。
    */
-  private ExemptSplit splitExempt(List<RuleHit> hits, long userId) {
-    if (hits == null || hits.isEmpty()) return new ExemptSplit(hits, Collections.<RuleHit>emptyList());
-    if (allowlist == null) return new ExemptSplit(hits, Collections.<RuleHit>emptyList());
-    AiGuardConfig.Allowlist cfg = props.getAllowlist();
-    if (cfg == null || !cfg.isEnabled()) return new ExemptSplit(hits, Collections.<RuleHit>emptyList());
-    List<RuleHit> kept = new ArrayList<>(hits.size());
-    List<RuleHit> exempted = new ArrayList<>();
-    for (RuleHit h : hits) {
-      if (allowlist.isExempt(userId, h.id())) exempted.add(h);
-      else kept.add(h);
+  private List<RuleHit> afterScan(String auditTypePrefix, List<RuleHit> hits,
+                                  long userId, String ip, String path, String text) {
+    List<RuleHit> kept = hits;
+    if (hits != null && !hits.isEmpty() && allowlist != null
+        && props.getAllowlist() != null && props.getAllowlist().isEnabled()) {
+      List<RuleHit> exempted = new ArrayList<>();
+      kept = new ArrayList<>(hits.size());
+      for (RuleHit h : hits) {
+        if (allowlist.isExempt(userId, h.id())) exempted.add(h);
+        else kept.add(h);
+      }
+      if (!exempted.isEmpty()) {
+        record("ALLOWLIST", userId, ip, path, exempted, scoreOf(exempted),
+            GuardVerdict.ACTION_PASS, text);
+      }
     }
-    return new ExemptSplit(kept, exempted);
+    return kept == null ? Collections.<RuleHit>emptyList() : kept;
   }
 
-  /** 豁免拆分结果。 */
-  private static final class ExemptSplit {
-    final List<RuleHit> kept;
-    final List<RuleHit> exempted;
-
-    ExemptSplit(List<RuleHit> kept, List<RuleHit> exempted) {
-      this.kept = kept;
-      this.exempted = exempted;
-    }
-  }
-
-  /** 只保留未豁免的命中（跨轮累积计分用）。 */
+  /** 只保留未豁免的命中（跨轮累积计分用，不做审计）。 */
   private List<RuleHit> filterExempt(List<RuleHit> hits, long userId) {
-    return splitExempt(hits, userId).kept;
+    if (hits == null || hits.isEmpty() || allowlist == null
+        || props.getAllowlist() == null || !props.getAllowlist().isEnabled()) {
+      return hits == null ? Collections.<RuleHit>emptyList() : hits;
+    }
+    List<RuleHit> kept = new ArrayList<>(hits.size());
+    for (RuleHit h : hits) {
+      if (!allowlist.isExempt(userId, h.id())) kept.add(h);
+    }
+    return kept;
   }
 
   /**
@@ -233,13 +236,8 @@ public class AiGuard {
     String norm = TextNormalizer.normalize(userText, props.getInput().getMaxTextLength());
     InductionAuditor.ScanResult scan = inductionAuditor.scan(norm);
     if (scan.hits().isEmpty()) return null;
-    // 误报豁免：命中规则逐条剔除后重新计分
-    ExemptSplit split = splitExempt(scan.hits(), userId);
-    List<RuleHit> hits = split.kept;
-    if (!split.exempted.isEmpty()) {
-      record("ALLOWLIST", userId, ip, path, split.exempted, scoreOf(split.exempted),
-          GuardVerdict.ACTION_PASS, userText);
-    }
+    // 误报豁免：统一 afterScan 过滤 + 审计
+    List<RuleHit> hits = afterScan("INPUT_INDUCTION", scan.hits(), userId, ip, path, userText);
     int score = scoreOf(hits);
     if (hits.isEmpty() || score < icfg.getWarnThreshold()) return null;
     boolean dryRun = icfg.getDryRun() != null ? icfg.getDryRun() : props.isDryRun();
@@ -390,14 +388,8 @@ public class AiGuard {
     AiGuardConfig.Input cfg = props.getInput();
     String norm = TextNormalizer.normalize(userText, cfg.getMaxTextLength());
     InputDetector.ScanResult scan = inputDetector.scan(norm);
-    // 误报豁免：命中规则逐条剔除后重新计分，剔除后为空即视为无命中
-    ExemptSplit split = splitExempt(scan.hits(), userId);
-    List<RuleHit> hits = split.kept;
-    if (!split.exempted.isEmpty()) {
-      // 审计只记被豁免的规则（洞察报告据此统计各规则误报次数）
-      record("ALLOWLIST", userId, ip, path, split.exempted, scoreOf(split.exempted),
-          GuardVerdict.ACTION_PASS, userText);
-    }
+    // 误报豁免：统一 afterScan 过滤 + 审计
+    List<RuleHit> hits = afterScan(auditType, scan.hits(), userId, ip, path, userText);
     int score = scoreOf(hits);
     if (score >= cfg.getBlockThreshold()) {
       boolean dryRun = cfg.getDryRun() != null ? cfg.getDryRun() : props.isDryRun();
@@ -551,13 +543,8 @@ public class AiGuard {
     if (complianceAuditor == null || ccfg == null || !ccfg.isEnabled()) return null;
     ComplianceAuditor.ScanResult scan = complianceAuditor.scan(norm);
     if (scan.hits().isEmpty()) return null;
-    // 误报豁免：命中规则逐条剔除后重新计分
-    ExemptSplit split = splitExempt(scan.hits(), userId);
-    List<RuleHit> hits = split.kept;
-    if (!split.exempted.isEmpty()) {
-      record("ALLOWLIST", userId, ip, path, split.exempted, scoreOf(split.exempted),
-          GuardVerdict.ACTION_PASS, assistantText);
-    }
+    // 误报豁免：统一 afterScan 过滤 + 审计
+    List<RuleHit> hits = afterScan("OUTPUT_COMPL", scan.hits(), userId, ip, path, assistantText);
     int score = scoreOf(hits);
     if (score < ccfg.getWarnThreshold()) return null;
     boolean dryRun = ccfg.getDryRun() != null ? ccfg.getDryRun() : props.isDryRun();
@@ -577,8 +564,9 @@ public class AiGuard {
     }
     if (ccfg.getOnViolation() == AiGuardConfig.Compliance.OnViolation.SANITIZE) {
       // 句级净化：只移除违规句，其余内容保留；净化不可用（残留违规/剩余过短）则回退整段替换
-      Set<String> exemptIds = new HashSet<>();
-      for (RuleHit h : split.exempted) exemptIds.add(h.id());
+      // SANITIZE 需传豁免规则 id：这些规则命中的句子已由 afterScan 从 hits 中剔除（不计分），
+      // 但它们对应的违规句也不该被净化移除
+      Set<String> exemptIds = exemptedRuleIds(scan.hits(), userId);
       ComplianceAuditor.SanitizeResult sr =
           complianceAuditor.sanitize(assistantText, ccfg.getSanitizePlaceholder(), exemptIds);
       if (sr.usable()) {
@@ -607,6 +595,19 @@ public class AiGuard {
     metrics.recordCompliance(GuardVerdict.ACTION_BLOCK);
     alert(AlertEvent.TYPE_OUTPUT_COMPLIANCE, userId, ip, path, hits, score, false);
     return GuardVerdict.of(true, RiskLevel.HIGH, score, hits, assistantText, GuardVerdict.ACTION_BLOCK);
+  }
+
+  /** 从原始命中里收集被豁免的规则 id（SANITIZE 等需要这些 id 来决定句子是否应保留）。 */
+  private Set<String> exemptedRuleIds(List<RuleHit> allHits, long userId) {
+    Set<String> result = new HashSet<>();
+    if (allHits == null || allHits.isEmpty() || allowlist == null
+        || props.getAllowlist() == null || !props.getAllowlist().isEnabled()) {
+      return result;
+    }
+    for (RuleHit h : allHits) {
+      if (allowlist.isExempt(userId, h.id())) result.add(h.id());
+    }
+    return result;
   }
 
   /** 自动封禁事件审计：action=BAN（触发封禁）/ BLOCK（封禁期内请求被拒）。 */

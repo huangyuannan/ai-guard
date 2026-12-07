@@ -23,6 +23,12 @@ public class AiGuardConfig {
   private boolean rulesWatch = true;
   /** 规则文件 lastModified 轮询间隔 */
   private Duration rulesWatchInterval = Duration.ofSeconds(5);
+  /**
+   * 规则文件 HMAC-SHA256 签名密钥（base64 编码）。
+   * 设置后 watcher / reloadNow 在 reload 前会校验同目录同名 .sig 文件中的签名，签名不匹配拒绝 reload。
+   * 空=不校验（开发模式默认）；生产强烈建议开启，防止规则文件被恶意篡改后静默生效。
+   */
+  private String rulesSigningKey;
 
   private Input input = new Input();
   private Output output = new Output();
@@ -64,17 +70,45 @@ public class AiGuardConfig {
     public void setRules(Rules rules) { this.rules = rules; }
   }
 
-  /** 规则增删配置（输入/输出各一份）。 */
+  /** 规则增删配置（输入/输出/合规/诱导各一份）。 */
   public static class Rules {
     /** 按规则 id 停用内置规则 */
     private List<String> disabled = new ArrayList<>();
     /** 追加自定义规则 */
     private List<CustomRule> custom = new ArrayList<>();
+    /** 按规则 id 覆盖已有规则属性（内置或自定义都可）。score/category/description 留 null 表示不改。 */
+    private List<RuleOverride> override = new ArrayList<>();
 
     public List<String> getDisabled() { return disabled; }
     public void setDisabled(List<String> disabled) { this.disabled = disabled; }
     public List<CustomRule> getCustom() { return custom; }
     public void setCustom(List<CustomRule> custom) { this.custom = custom; }
+    public List<RuleOverride> getOverride() { return override; }
+    public void setOverride(List<RuleOverride> override) { this.override = override; }
+  }
+
+  /**
+   * 规则属性覆盖（运维调优用）。相比"disabled + 重写一条 custom"，override 更轻量：
+   * 运营想把 io-cn-1 分数从 45 降到 30，只需一条 override，不用停用再重建。
+   */
+  public static class RuleOverride {
+    /** 要覆盖的规则 id */
+    private String id;
+    /** null 表示不改原分数 */
+    private Integer score;
+    /** null/空 表示不改原分类 */
+    private String category;
+    /** null 表示不改原描述 */
+    private String description;
+
+    public String getId() { return id; }
+    public void setId(String id) { this.id = id; }
+    public Integer getScore() { return score; }
+    public void setScore(Integer score) { this.score = score; }
+    public String getCategory() { return category; }
+    public void setCategory(String category) { this.category = category; }
+    public String getDescription() { return description; }
+    public void setDescription(String description) { this.description = description; }
   }
 
   /** 自定义规则（category 取 RuleCategory 枚举名，pattern 为 Java 正则）。 */
@@ -176,6 +210,11 @@ public class AiGuardConfig {
     private int textSnippetLength = 200;
     /** 审计 snippet 落库前是否自动打码手机号/身份证（隐私默认开启） */
     private boolean maskPii = true;
+    /**
+     * 强制隐私保护：开启后 setMaskPii(false) 调用会被 log.warn 拒绝覆盖，
+     * 审计片段始终打码。建议生产 profile 开启，防止误关导致日志落隐私。
+     */
+    private boolean forceMaskPii = false;
 
     public boolean isEnabled() { return enabled; }
     public void setEnabled(boolean enabled) { this.enabled = enabled; }
@@ -183,8 +222,16 @@ public class AiGuardConfig {
     public void setLogText(boolean logText) { this.logText = logText; }
     public int getTextSnippetLength() { return textSnippetLength; }
     public void setTextSnippetLength(int textSnippetLength) { this.textSnippetLength = textSnippetLength; }
-    public boolean isMaskPii() { return maskPii; }
-    public void setMaskPii(boolean maskPii) { this.maskPii = maskPii; }
+    public boolean isMaskPii() { return forceMaskPii || maskPii; }
+    public void setMaskPii(boolean maskPii) {
+      if (forceMaskPii && !maskPii) {
+        // 强制模式下拒绝关闭打码：保留 maskPii 原值，并由 AiGuard 侧 isMaskPii() 忽略关闭意图
+        return;
+      }
+      this.maskPii = maskPii;
+    }
+    public boolean isForceMaskPii() { return forceMaskPii; }
+    public void setForceMaskPii(boolean forceMaskPii) { this.forceMaskPii = forceMaskPii; }
   }
 
   /**
@@ -492,6 +539,8 @@ public class AiGuardConfig {
   public void setRulesWatch(boolean rulesWatch) { this.rulesWatch = rulesWatch; }
   public Duration getRulesWatchInterval() { return rulesWatchInterval; }
   public void setRulesWatchInterval(Duration rulesWatchInterval) { this.rulesWatchInterval = rulesWatchInterval; }
+  public String getRulesSigningKey() { return rulesSigningKey; }
+  public void setRulesSigningKey(String rulesSigningKey) { this.rulesSigningKey = rulesSigningKey; }
   // 子配置 setter 一律拒绝 null：YAML 写 `ai.guard.input:`（空值）时 Spring 会绑 null，
   // 而主链路多处直接解引用 getInput()/getSession() 等，置 null 会导致每请求 NPE。
   public Input getInput() { return input; }

@@ -8,7 +8,6 @@ import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
-import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
@@ -27,9 +26,6 @@ import java.util.regex.Pattern;
  * </ul>
  */
 public class ComplianceAuditor {
-
-  /** 单条命中片段的最大保留长度 */
-  private static final int SNIPPET_MAX = 120;
 
   /** 句末标点（中英文），用于句级切分。 */
   private static final Pattern SENTENCE_SPLIT = Pattern.compile("(?<=[。！？!?;；\n])");
@@ -88,7 +84,7 @@ public class ComplianceAuditor {
   }
 
   /**
-   * 逐规则判定命中（每条规则只保留首个非免责语境的命中位置）。
+   * 逐规则判定命中（每条规则只保留首个非免责语境 + 非疑问句式的命中位置）。
    */
   private List<RuleHit> hitsOf(String normalized) {
     return hitsOf(normalized, Collections.<String>emptySet());
@@ -98,21 +94,8 @@ public class ComplianceAuditor {
    * 逐规则判定命中，豁免名单中的规则 id 直接跳过。
    */
   private List<RuleHit> hitsOf(String normalized, Set<String> exemptRuleIds) {
-    List<RuleHit> hits = new ArrayList<>();
-    for (GuardRule rule : rules) {
-      if (exemptRuleIds != null && exemptRuleIds.contains(rule.id())) continue;
-      Matcher m = rule.pattern().matcher(normalized);
-      // 逐个匹配位置判定：同一规则可能有多处命中，只要有一处不是免责语境即算违规
-      while (m.find()) {
-        if (BenignContext.isBenignOutput(normalized, m.start())) continue;
-        if (BenignContext.isQuestion(normalized, m.end())) continue;
-        String snip = m.group();
-        if (snip.length() > SNIPPET_MAX) snip = snip.substring(0, SNIPPET_MAX);
-        hits.add(new RuleHit(rule.id(), rule.category(), rule.score(), snip));
-        break;
-      }
-    }
-    return hits;
+    return InputDetector.scanRules(rules, normalized, exemptRuleIds,
+        (text, start, end) -> BenignContext.isBenignOutput(text, start) || BenignContext.isQuestion(text, end));
   }
 
   /**

@@ -11,6 +11,9 @@ import java.util.Objects;
  */
 public final class AuditEvent {
 
+  /** textSnippet 最大长度兜底（即使调用方忘记截断也不会让大字段入库）。 */
+  static final int MAX_SNIPPET_LENGTH = 500;
+
   private final Instant time;
   private final String type;
   private final long userId;
@@ -31,7 +34,12 @@ public final class AuditEvent {
     this.ruleIds = ruleIds;
     this.score = score;
     this.action = action;
-    this.textSnippet = textSnippet;
+    // 构造时强制截断，防止调用方忘记控制长度导致大字段入库
+    if (textSnippet != null && textSnippet.length() > MAX_SNIPPET_LENGTH) {
+      this.textSnippet = textSnippet.substring(0, MAX_SNIPPET_LENGTH);
+    } else {
+      this.textSnippet = textSnippet == null ? "" : textSnippet;
+    }
   }
 
   public Instant time() { return time; }

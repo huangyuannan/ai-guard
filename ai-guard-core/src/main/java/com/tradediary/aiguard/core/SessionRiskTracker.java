@@ -2,10 +2,12 @@ package com.tradediary.aiguard.core;
 
 import com.tradediary.aiguard.AiGuardConfig;
 
+import java.util.ArrayList;
 import java.util.ArrayDeque;
 import java.util.Deque;
-import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * 会话级跨轮风险累加器：把同一会话（key 建议 uid+sessionId）每一轮的规则得分累加到滑动窗口，
@@ -22,7 +24,8 @@ import java.util.Map;
  * 衰减：每一轮按自身时间戳独立衰减——每经过 decayInterval，该轮得分扣 decayPoints（下限 0），
  * 避免久远的试探长期背锅。
  * <p>
- * 线程安全：单锁粗粒度（会话量小、操作是 O(窗口长度)）。
+ * 线程安全：ConcurrentHashMap 保证条目级并发（不同 key 互相不阻塞），每个 Window 对象自身有锁
+ * 保护内部状态。与 AutoBanManager 同一范式。
  */
 public class SessionRiskTracker {
 
@@ -46,7 +49,7 @@ public class SessionRiskTracker {
     int total;
     /** 累计得分达到的峰值（用于审计展示） */
     int peak;
-    long lastTouch;
+    volatile long lastTouch;
 
     Window(long now) { this.lastTouch = now; }
   }
@@ -55,20 +58,16 @@ public class SessionRiskTracker {
   private final long decayIntervalMillis;
   private final int decayPoints;
   private final long idleTtlMillis;
-  private final LinkedHashMap<String, Window> sessions;
+  private final int maxSessions;
+  private final ConcurrentHashMap<String, Window> sessions;
 
   public SessionRiskTracker(AiGuardConfig.MultiTurn cfg) {
     this.maxTurns = Math.max(1, cfg.getMaxTurns());
     this.decayIntervalMillis = Math.max(0, cfg.getDecayInterval().toMillis());
     this.decayPoints = Math.max(0, cfg.getDecayPoints());
     this.idleTtlMillis = Math.max(1, cfg.getIdleTtl().toMillis());
-    final int maxSessions = Math.max(16, cfg.getMaxSessions());
-    this.sessions = new LinkedHashMap<String, Window>(64, 0.75f, true) {
-      @Override
-      protected boolean removeEldestEntry(Map.Entry<String, Window> eldest) {
-        return size() > maxSessions;
-      }
-    };
+    this.maxSessions = Math.max(16, cfg.getMaxSessions());
+    this.sessions = new ConcurrentHashMap<>();
   }
 
   /**
@@ -79,24 +78,30 @@ public class SessionRiskTracker {
    * @param fingerprint 轮内容指纹（用于去重；null/空 时不去重）
    * @return 累加结果（total=当前窗口总分，turns=窗口内计分轮数）
    */
-  public synchronized RiskState add(String key, int score, String fingerprint) {
+  public RiskState add(String key, int score, String fingerprint) {
     if (key == null) return RiskState.ZERO;
     long now = System.currentTimeMillis();
-    Window w = sessions.get(key);
-    if (w == null || now - w.lastTouch > idleTtlMillis) {
-      w = new Window(now);
-      sessions.put(key, w);
+    Window w = sessions.computeIfAbsent(key, k -> new Window(now));
+    synchronized (w) {
+      if (now - w.lastTouch > idleTtlMillis) {
+        // 过期窗口重置
+        w.turns.clear();
+        w.total = 0;
+      }
+      w.lastTouch = now;
+      if (score > 0 && !alreadyCounted(w, fingerprint)) {
+        w.turns.addLast(new Turn(score, fingerprint == null ? "" : fingerprint, now));
+      }
+      while (w.turns.size() > maxTurns) {
+        w.turns.removeFirst();
+      }
+      recompute(w, now);
+      if (w.total > w.peak) w.peak = w.total;
+      RiskState result = new RiskState(w.total, w.turns.size(), w.peak);
+      // 条目锁释放后做全局驱逐（ConcurrentHashMap 本身线程安全）
+      evictIfNeeded(now);
+      return result;
     }
-    w.lastTouch = now;
-    if (score > 0 && !alreadyCounted(w, fingerprint)) {
-      w.turns.addLast(new Turn(score, fingerprint == null ? "" : fingerprint, now));
-    }
-    while (w.turns.size() > maxTurns) {
-      w.turns.removeFirst();
-    }
-    recompute(w, now);
-    if (w.total > w.peak) w.peak = w.total;
-    return new RiskState(w.total, w.turns.size(), w.peak);
   }
 
   /** 该内容指纹是否已在窗口内计过分（窗口内保留越久越容易被重复提交命中）。 */
@@ -125,26 +130,44 @@ public class SessionRiskTracker {
   }
 
   /** 当前会话累加状态（不记录新轮次，但会刷新衰减结果）。 */
-  public synchronized RiskState peek(String key) {
+  public RiskState peek(String key) {
     if (key == null) return RiskState.ZERO;
     Window w = sessions.get(key);
     if (w == null) return RiskState.ZERO;
-    if (System.currentTimeMillis() - w.lastTouch > idleTtlMillis) {
-      sessions.remove(key);
-      return RiskState.ZERO;
+    long now = System.currentTimeMillis();
+    synchronized (w) {
+      if (now - w.lastTouch > idleTtlMillis) {
+        sessions.remove(key, w);
+        return RiskState.ZERO;
+      }
+      recompute(w, now);
+      return new RiskState(w.total, w.turns.size(), w.peak);
     }
-    recompute(w, System.currentTimeMillis());
-    return new RiskState(w.total, w.turns.size(), w.peak);
   }
 
   /** 清除某会话（会话删除时可调用）。 */
-  public synchronized void clear(String key) {
+  public void clear(String key) {
     if (key != null) sessions.remove(key);
   }
 
-  public synchronized void clearAll() { sessions.clear(); }
+  public void clearAll() { sessions.clear(); }
 
-  public synchronized int size() { return sessions.size(); }
+  public int size() { return sessions.size(); }
+
+  /**
+   * 条目级驱逐：size 超过 maxSessions 时按 lastTouch 最旧驱逐。
+   * 比 AutoBanManager.evictIfNeeded 简单：不区分"活/死"条目，过期窗口已在 add/peek 里清除。
+   */
+  private void evictIfNeeded(long now) {
+    if (sessions.size() <= maxSessions) return;
+    // 一轮找出最旧的 N 个驱逐
+    List<Map.Entry<String, Window>> order = new ArrayList<>(sessions.entrySet());
+    order.sort((a, b) -> Long.compare(a.getValue().lastTouch, b.getValue().lastTouch));
+    int excess = sessions.size() - maxSessions;
+    for (int i = 0; i < excess && i < order.size(); i++) {
+      sessions.remove(order.get(i).getKey());
+    }
+  }
 
   /** 累加结果。 */
   public static final class RiskState {

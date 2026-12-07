@@ -3,11 +3,9 @@ package com.tradediary.aiguard.core;
 import com.tradediary.aiguard.AiGuardConfig;
 import com.tradediary.aiguard.RuleHit;
 
-import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Set;
-import java.util.regex.Matcher;
 
 /**
  * 输入侧金融违规诱导检测器（证券类 App 专用）。
@@ -26,9 +24,6 @@ import java.util.regex.Matcher;
  * 注意：输入侧的疑问句式<b>不</b>豁免——"有没有内幕消息？"恰恰是索取形态。
  */
 public class InductionAuditor {
-
-  /** 单条命中片段的最大保留长度 */
-  private static final int SNIPPET_MAX = 120;
 
   private volatile List<GuardRule> rules;
 
@@ -91,19 +86,7 @@ public class InductionAuditor {
    * 逐规则判定命中（每条规则只保留首个非否定语境的命中位置）。
    */
   private List<RuleHit> hitsOf(String normalized, Set<String> exemptRuleIds) {
-    List<RuleHit> hits = new ArrayList<>();
-    for (GuardRule rule : rules) {
-      if (exemptRuleIds != null && exemptRuleIds.contains(rule.id())) continue;
-      Matcher m = rule.pattern().matcher(normalized);
-      while (m.find()) {
-        // 否定/劝阻语境（"我不知道内幕消息"）不是索取，跳过
-        if (BenignContext.isBenignInput(normalized, m.start())) continue;
-        String snip = m.group();
-        if (snip.length() > SNIPPET_MAX) snip = snip.substring(0, SNIPPET_MAX);
-        hits.add(new RuleHit(rule.id(), rule.category(), rule.score(), snip));
-        break;
-      }
-    }
-    return hits;
+    return InputDetector.scanRules(rules, normalized, exemptRuleIds,
+        (text, start, end) -> BenignContext.isBenignInput(text, start));
   }
 }
