@@ -26,6 +26,8 @@ public class AsyncAuditRecorder implements AuditRecorder, Closeable {
   private final LinkedBlockingQueue<AuditEvent> queue;
   private final Thread worker;
   private volatile boolean running = true;
+  /** 队列满被丢弃的审计事件数（运维观察：审计静默失效的唯一信号） */
+  private final java.util.concurrent.atomic.AtomicLong droppedCount = new java.util.concurrent.atomic.AtomicLong();
 
   public AsyncAuditRecorder(AuditRecorder delegate) {
     this(delegate, DEFAULT_CAPACITY);
@@ -43,9 +45,13 @@ public class AsyncAuditRecorder implements AuditRecorder, Closeable {
   public void record(AuditEvent event) {
     if (event == null) return;
     if (!queue.offer(event)) {
+      droppedCount.incrementAndGet();
       log.warn("[ai-guard] 审计队列已满（capacity={}），丢弃 1 条 {} 事件", queue.size() + 1, event.type());
     }
   }
+
+  /** 队列满被丢弃的审计事件数（测试/运维观察用）。 */
+  public long droppedCount() { return droppedCount.get(); }
 
   private void run() {
     List<AuditEvent> batch = new ArrayList<>(BATCH_MAX);

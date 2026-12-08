@@ -30,6 +30,12 @@
       <artifactId>ai-guard-core</artifactId>
       <version>0.1.0</version>
     </dependency>
+    <!-- 公共装配基类（与 boot2 共享 AutoConfiguration bean 定义） -->
+    <dependency>
+      <groupId>com.tradediary</groupId>
+      <artifactId>ai-guard-spring-common</artifactId>
+      <version>0.1.0</version>
+    </dependency>
     <!-- Redis 分布式限流/封禁：optional，仅当应用启用 ai.guard.redis.enabled 时装配 -->
     <dependency>
       <groupId>com.tradediary</groupId>

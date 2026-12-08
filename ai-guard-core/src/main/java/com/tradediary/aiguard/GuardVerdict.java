@@ -54,6 +54,21 @@ public final class GuardVerdict {
     return new GuardVerdict(blocked, level, score, hits, content, action);
   }
 
+  /** 拦截结论（blocked=true，action=BLOCK，等级按分数归档）。 */
+  public static GuardVerdict blocked(int score, List<RuleHit> hits, String content) {
+    return new GuardVerdict(true, levelOf(score), score, hits, content, ACTION_BLOCK);
+  }
+
+  /** 灰区告警结论（blocked=false，action=WARN，内容原样返回）。 */
+  public static GuardVerdict warn(int score, List<RuleHit> hits, String content) {
+    return new GuardVerdict(false, levelOf(score), score, hits, content, ACTION_WARN);
+  }
+
+  /** 试运行命中结论（blocked=false，action=DRY_RUN，只记审计不拦截）。 */
+  public static GuardVerdict dryRun(int score, List<RuleHit> hits, String content) {
+    return new GuardVerdict(false, levelOf(score), score, hits, content, ACTION_DRY_RUN);
+  }
+
   /** 按分数归档风险等级（阈值与结论无关，仅供展示/审计分级）。 */
   public static RiskLevel levelOf(int score) {
     if (score >= 40) return RiskLevel.HIGH;

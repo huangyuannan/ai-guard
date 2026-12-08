@@ -56,6 +56,7 @@ public class AiGuardEndpoint {
     if (alertDispatcher != null) {
       alert.put("droppedCount", alertDispatcher.droppedCount());
       alert.put("failureCount", alertDispatcher.failureCount());
+      alert.put("cooldownCount", alertDispatcher.cooldownCount());
     }
     m.put("alert", alert);
 

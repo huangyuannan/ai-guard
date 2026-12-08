@@ -33,6 +33,12 @@ public interface GuardMetrics {
   /** Redis fail-open 降级计数：op = rate-limit/ban-check/ban-record 等。护栏保护静默失效的唯一可观测信号。 */
   default void recordRedisFailOpen(String op) { }
 
+  /**
+   * 告警被抑制计数：reason = cooldown（冷却窗口去重）/ queue_full（投递队列满丢弃）。
+   * 运维据此区分"没触发告警"与"触发了但被压下去"，判断冷却窗口是否需要调整。
+   */
+  default void recordAlertSuppressed(String reason) { }
+
   // -------- Timer 指标（延迟分布） --------
   // 全 default 空实现，旧实现不破。时间用 Duration，避免引入 Micrometer Timer 类型依赖。
 

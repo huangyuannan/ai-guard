@@ -18,6 +18,7 @@
     <module>ai-guard-core</module>
     <module>ai-guard-redis</module>
     <module>ai-guard-micrometer</module>
+    <module>ai-guard-spring-common</module>
     <module>ai-guard-boot3-starter</module>
     <module>ai-guard-boot2-starter</module>
   </modules>

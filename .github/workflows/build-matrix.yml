@@ -18,8 +18,8 @@ jobs:
       matrix:
         include:
           - jdk: 11
-            # Boot 3 适配层要求 Java 17，JDK 11 只构建其余四个模块
-            modules: '-pl ai-guard-core,ai-guard-redis,ai-guard-micrometer,ai-guard-boot2-starter'
+            # Boot 3 适配层要求 Java 17，JDK 11 只构建其余模块（boot2 依赖 spring-common）
+            modules: '-pl ai-guard-core,ai-guard-redis,ai-guard-micrometer,ai-guard-spring-common,ai-guard-boot2-starter'
           - jdk: 17
             modules: ''
           - jdk: 21

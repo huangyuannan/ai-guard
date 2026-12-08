@@ -1,5 +1,7 @@
 package com.tradediary.aiguard.alert;
 
+import com.tradediary.aiguard.metrics.GuardMetrics;
+import com.tradediary.aiguard.metrics.NoopGuardMetrics;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -41,7 +43,11 @@ public class AlertDispatcher {
   private final ThreadPoolExecutor executor;
   private final AtomicLong droppedCount = new AtomicLong();
   private final AtomicLong failureCount = new AtomicLong();
+  /** 冷却窗口内被去重抑制的告警数（运维观察：触发≠通知） */
+  private final AtomicLong cooldownCount = new AtomicLong();
   private final AtomicLong lastFailureLog = new AtomicLong(0);
+  /** 指标出口：默认 Noop（零开销），适配层可注入 Micrometer 等实现 */
+  private volatile GuardMetrics metrics = new NoopGuardMetrics();
 
   public AlertDispatcher(AlertNotifier delegate, Duration cooldown, int maxEntries) {
     this.delegate = delegate;
@@ -60,14 +66,26 @@ public class AlertDispatcher {
           t.setDaemon(true);
           return t;
         },
-        (r, e) -> droppedCount.incrementAndGet()); // 队列满：丢弃并计数，不阻塞业务线程
+        (r, e) -> { // 队列满：丢弃并计数，不阻塞业务线程
+          droppedCount.incrementAndGet();
+          metrics.recordAlertSuppressed("queue_full");
+        });
+  }
+
+  /** 注入指标实现（null 忽略，保持 Noop）。 */
+  public void setMetrics(GuardMetrics m) {
+    if (m != null) this.metrics = m;
   }
 
   /** 触发告警：冷却命中则静默丢弃，否则入队异步委派给应用侧实现（绝不阻塞调用线程）。 */
   public void dispatch(AlertEvent event) {
     if (event == null || delegate == null) return;
     try {
-      if (!shouldNotify(event)) return;
+      if (!shouldNotify(event)) {
+        cooldownCount.incrementAndGet();
+        metrics.recordAlertSuppressed("cooldown");
+        return;
+      }
       executor.execute(() -> notifyQuietly(event));
     } catch (Throwable t) {
       // 入队失败也不影响主流程
@@ -86,13 +104,16 @@ public class AlertDispatcher {
     return true;
   }
 
-  /** 实际投递（异步线程）：异常兜底 + 限频日志，渠道持续失败不再完全静默。 */
+  /** 实际投递（异步线程）：异常兜底 + 限频日志，渠道持续失败不再完全静默；记录投递延迟。 */
   private void notifyQuietly(AlertEvent event) {
+    long startNanos = System.nanoTime();
     try {
       delegate.notify(event);
     } catch (Throwable t) {
       failureCount.incrementAndGet();
       logFailure(t);
+    } finally {
+      metrics.recordAlertLatency(Duration.ofNanos(System.nanoTime() - startNanos));
     }
   }
 
@@ -109,6 +130,9 @@ public class AlertDispatcher {
 
   /** 投递失败的告警数（运维观察用）。 */
   public long failureCount() { return failureCount.get(); }
+
+  /** 冷却窗口内被去重抑制的告警数（运维观察用）。 */
+  public long cooldownCount() { return cooldownCount.get(); }
 
   /** 停止异步投递（适配层 destroy 时调用；守护线程，不调用也不会阻止 JVM 退出）。 */
   public void shutdown() {

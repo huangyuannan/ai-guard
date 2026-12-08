@@ -35,7 +35,7 @@ function Find-Jdk([string]$ver) {
 
 # 与 GitHub 矩阵一致：JDK 11 跳过 Boot 3（需 17+），17/21 全量
 $combos = @(
-  @{ Jdk = '11'; Modules = '-pl', 'ai-guard-core,ai-guard-redis,ai-guard-micrometer,ai-guard-boot2-starter' },
+  @{ Jdk = '11'; Modules = '-pl', 'ai-guard-core,ai-guard-redis,ai-guard-micrometer,ai-guard-spring-common,ai-guard-boot2-starter' },
   @{ Jdk = '17'; Modules = @() },
   @{ Jdk = '21'; Modules = @() }
 )

@@ -138,6 +138,17 @@ public class AiGuard {
   }
 
   /**
+   * banKey 构造门控：未装配 BanStore、无 ip、或 auto-ban.enabled=false 时返回 null，
+   * 调用方据此整体跳过封禁查询/记账（省字符串拼接与哈希查找）。
+   */
+  private String banKeyOrNull(String ip, long userId) {
+    if (banManager == null || ip == null) return null;
+    AiGuardConfig.AutoBan ab = props.getAutoBan();
+    if (ab != null && !ab.isEnabled()) return null;
+    return BanStore.banKey(ip, userId);
+  }
+
+  /**
    * 统一的"扫描后处理"：按豁免名单过滤命中，被豁免的规则记审计，返回过滤后的 hits。
    * 消除 judge/checkInduction/checkCompliance/checkMultiTurn 四处各自调用 splitExempt + 豁免审计的重复。
    * 全部命中被豁免时返回空列表（调用方应按"无命中"放行）。
@@ -206,7 +217,7 @@ public class AiGuard {
       metrics.recordInput(GuardVerdict.ACTION_PASS);
       return GuardVerdict.pass(userText);
     }
-    String banKey = (banManager != null && ip != null) ? BanStore.banKey(ip, userId) : null;
+    String banKey = banKeyOrNull(ip, userId);
     if (banKey != null && banManager.isBanned(banKey)) {
       recordBan(userId, ip, path, "BLOCK");
       metrics.recordInput(GuardVerdict.ACTION_BLOCK);
@@ -246,8 +257,7 @@ public class AiGuard {
       record("INPUT_INDUCTION", userId, ip, path, hits, score, GuardVerdict.ACTION_WARN, userText);
       metrics.recordInput(GuardVerdict.ACTION_WARN);
       metrics.recordInduction(GuardVerdict.ACTION_WARN);
-      return GuardVerdict.of(false, GuardVerdict.levelOf(score), score, hits, userText,
-          GuardVerdict.ACTION_WARN);
+      return GuardVerdict.warn(score, hits, userText);
     }
     String action = dryRun ? GuardVerdict.ACTION_DRY_RUN : GuardVerdict.ACTION_BLOCK;
     record("INPUT_INDUCTION", userId, ip, path, hits, score, action, userText);
@@ -276,7 +286,7 @@ public class AiGuard {
       if (sb.length() > maxLen) break; // 拼接上限：防超长聚合文本拖垮归一化/匹配
     }
     if (sb.length() == 0) return GuardVerdict.pass(null);
-    String banKey = (banManager != null && ip != null) ? BanStore.banKey(ip, userId) : null;
+    String banKey = banKeyOrNull(ip, userId);
     return judge(sb.toString(), path, userId, ip, banKey, "INPUT_AGGREGATE");
   }
 
@@ -299,7 +309,7 @@ public class AiGuard {
     sessionAcc.append(sessionKey, norm);
     String tail = sessionAcc.tail(sessionKey);
     if (tail == null || tail.length() <= norm.length()) return GuardVerdict.pass(userText);
-    String banKey = (banManager != null && ip != null) ? BanStore.banKey(ip, userId) : null;
+    String banKey = banKeyOrNull(ip, userId);
     return judge(tail, path, userId, ip, banKey, "INPUT_SESSION");
   }
 
@@ -350,7 +360,7 @@ public class AiGuard {
     metrics.recordInput(action);
     alert(AlertEvent.TYPE_INPUT_BLOCK, userId, ip, path, hits, state.total(), dryRun);
     if (block) {
-      String banKey = (banManager != null && ip != null) ? BanStore.banKey(ip, userId) : null;
+      String banKey = banKeyOrNull(ip, userId);
       if (banKey != null && banManager.recordBlock(banKey, true)) {
         recordBan(userId, ip, path, "BAN");
         alert(AlertEvent.TYPE_AUTO_BAN, userId, ip, path, hits, state.total(), false);
@@ -511,7 +521,7 @@ public class AiGuard {
     if (dryRun) {
       record("OUTPUT", userId, ip, path, hits, outScore, GuardVerdict.ACTION_DRY_RUN, assistantText);
       metrics.recordOutput(GuardVerdict.ACTION_DRY_RUN);
-      return GuardVerdict.of(false, level, outScore, hits, assistantText, GuardVerdict.ACTION_DRY_RUN);
+      return GuardVerdict.dryRun(outScore, hits, assistantText);
     }
     if (cfg.getOnLeak() == AiGuardConfig.Output.OnLeak.REPLACE) {
       record("OUTPUT", userId, ip, path, hits, outScore, GuardVerdict.ACTION_REPLACE, assistantText);
@@ -521,7 +531,7 @@ public class AiGuard {
     record("OUTPUT", userId, ip, path, hits, outScore, GuardVerdict.ACTION_BLOCK, assistantText);
     metrics.recordOutput(GuardVerdict.ACTION_BLOCK);
     alert(AlertEvent.TYPE_OUTPUT_BLOCK, userId, ip, path, hits, outScore, false);
-    return GuardVerdict.of(true, level, outScore, hits, assistantText, GuardVerdict.ACTION_BLOCK);
+    return GuardVerdict.blocked(outScore, hits, assistantText);
   }
 
   /**
@@ -553,8 +563,7 @@ public class AiGuard {
       record("OUTPUT_COMPL", userId, ip, path, hits, score, GuardVerdict.ACTION_WARN, assistantText);
       metrics.recordOutput(GuardVerdict.ACTION_WARN);
       metrics.recordCompliance(GuardVerdict.ACTION_WARN);
-      return GuardVerdict.of(false, GuardVerdict.levelOf(score), score, hits, assistantText,
-          GuardVerdict.ACTION_WARN);
+      return GuardVerdict.warn(score, hits, assistantText);
     }
     if (dryRun) {
       record("OUTPUT_COMPL", userId, ip, path, hits, score, GuardVerdict.ACTION_DRY_RUN, assistantText);

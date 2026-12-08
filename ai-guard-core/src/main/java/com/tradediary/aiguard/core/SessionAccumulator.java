@@ -83,12 +83,20 @@ public class SessionAccumulator {
 
   public int size() { return sessions.size(); }
 
-  /** size 超限时按 lastTouch 最旧驱逐。 */
+  /**
+   * size 超限时按 lastTouch 最旧驱逐。
+   * <p>
+   * 滞回驱逐：触顶后一次批量清到容量的 90%，把 O(n log n) 全表排序的代价从
+   * "每条 append"（容量触顶后每个新会话都触发一轮排序，攻击流量下 CPU 被驱逐吃满）
+   * 摊还为"每 10% 容量一批新会话"。maxSessions 仍是内存上限，只是实际占用在
+   * [90%, 100%] 区间振荡——对护栏会话窗口而言，牺牲 10% 容量换稳定性可接受。
+   */
   private void evictIfNeeded() {
     if (sessions.size() <= maxSessions) return;
+    int target = Math.max(1, maxSessions - Math.max(1, maxSessions / 10));
     List<Map.Entry<String, Window>> order = new ArrayList<>(sessions.entrySet());
     order.sort((a, b) -> Long.compare(a.getValue().lastTouch, b.getValue().lastTouch));
-    int excess = sessions.size() - maxSessions;
+    int excess = sessions.size() - target;
     for (int i = 0; i < excess && i < order.size(); i++) {
       sessions.remove(order.get(i).getKey());
     }

@@ -68,6 +68,11 @@ public class MicrometerGuardMetrics implements GuardMetrics {
   }
 
   @Override
+  public void recordAlertSuppressed(String reason) {
+    increment("ai.guard.alert.suppressed", "reason", reason);
+  }
+
+  @Override
   public void recordInputLatency(Duration latency) {
     recordTimer("ai.guard.input.latency", latency);
   }
