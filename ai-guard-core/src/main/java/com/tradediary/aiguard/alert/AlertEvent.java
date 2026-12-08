@@ -33,9 +33,18 @@ public final class AlertEvent {
   private final List<String> ruleIds;
   private final int score;
   private final String snippet;
+  /** 可选的分布式追踪 ID（由应用侧或 Spring Cloud Sleuth/Micrometer Tracing 填充）。 */
+  private final String traceId;
 
+  /** 旧构造器（traceId 置空，保持向后兼容）。 */
   public AlertEvent(String type, long userId, String ip, String path,
                     List<String> ruleIds, int score, String snippet) {
+    this(type, userId, ip, path, ruleIds, score, snippet, null);
+  }
+
+  /** 新构造器，带 traceId。 */
+  public AlertEvent(String type, long userId, String ip, String path,
+                    List<String> ruleIds, int score, String snippet, String traceId) {
     this.type = type == null ? "" : type;
     this.userId = Math.max(userId, 0);
     this.ip = ip == null ? "" : ip;
@@ -49,6 +58,7 @@ public final class AlertEvent {
     } else {
       this.snippet = snippet == null ? "" : snippet;
     }
+    this.traceId = traceId == null ? "" : traceId;
   }
 
   public String getType() { return type; }
@@ -58,11 +68,13 @@ public final class AlertEvent {
   public List<String> getRuleIds() { return ruleIds; }
   public int getScore() { return score; }
   public String getSnippet() { return snippet; }
+  public String getTraceId() { return traceId; }
 
   /** 一行摘要，便于日志/IM 直接输出。 */
   @Override
   public String toString() {
     return "AlertEvent{type=" + type + ", userId=" + userId + ", ip=" + ip
-        + ", path=" + path + ", score=" + score + ", rules=" + String.join(",", ruleIds) + "}";
+        + ", path=" + path + ", score=" + score + ", rules=" + String.join(",", ruleIds)
+        + (traceId.isEmpty() ? "" : ", traceId=" + traceId) + "}";
   }
 }

@@ -1,5 +1,7 @@
 package com.tradediary.aiguard.metrics;
 
+import java.time.Duration;
+
 /**
  * 护栏运行时指标出口（core 只定义接口，零 Micrometer/Spring 依赖）。
  * 应用侧按需装配实现（如 ai-guard-micrometer），未装配时为 NoopGuardMetrics（零开销）。
@@ -30,4 +32,19 @@ public interface GuardMetrics {
 
   /** Redis fail-open 降级计数：op = rate-limit/ban-check/ban-record 等。护栏保护静默失效的唯一可观测信号。 */
   default void recordRedisFailOpen(String op) { }
+
+  // -------- Timer 指标（延迟分布） --------
+  // 全 default 空实现，旧实现不破。时间用 Duration，避免引入 Micrometer Timer 类型依赖。
+
+  /** 输入检测总耗时（从 AiGuard.judge 入口到结论产生）。 */
+  default void recordInputLatency(Duration latency) { }
+
+  /** 输出审计总耗时（从 AiGuard.record 入口到结论产生）。 */
+  default void recordOutputLatency(Duration latency) { }
+
+  /** 告警通知耗时（AlertDispatcher 异步投递给应用侧 AlertNotifier 的时间）。 */
+  default void recordAlertLatency(Duration latency) { }
+
+  /** 自定义规则编译耗时（热加载 / 启动时）。 */
+  default void recordRulesCompileLatency(Duration latency) { }
 }

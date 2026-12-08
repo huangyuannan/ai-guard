@@ -51,6 +51,12 @@
       <version>0.1.0</version>
       <optional>true</optional>
     </dependency>
+    <!-- Actuator endpoint 可选暴露：application 引入 actuator 后自动注册 -->
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-actuator</artifactId>
+      <optional>true</optional>
+    </dependency>
     <!-- optional 的 micrometer-core 不会传递过来，但本模块 auto-config 编译需要（版本由 parent 管理） -->
     <dependency>
       <groupId>io.micrometer</groupId>
