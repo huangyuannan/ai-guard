@@ -23,8 +23,12 @@ public class GuardAllowlist {
   public static final int DEFAULT_MAX_ENTRIES = 1000;
   /** ruleId 通配槽：条目 ruleId 为空时表示豁免该用户的所有规则 */
   private static final String RULE_WILDCARD = "";
-  /** userId 通配槽：条目 userId=0 时表示豁免所有用户的此规则 */
-  private static final long USER_WILDCARD = 0L;
+  /**
+   * userId 通配槽：条目 userId=-1 时表示豁免所有用户的此规则。
+   * 取 -1 与 UserIdResolver 的"未知/匿名"语义一致（BanStore 同款约定：0 是合法用户 id，
+   * 不能当通配/匿名——否则给真实用户 0 加豁免等于给全站加豁免）。
+   */
+  private static final long USER_WILDCARD = -1L;
 
   private final int maxEntries;
   private final LinkedHashMap<Long, AllowlistEntry> entries;
@@ -50,7 +54,7 @@ public class GuardAllowlist {
   /**
    * 新增豁免条目（id 自动分配）。
    *
-   * @param userId           用户维度，0 = 不限用户
+   * @param userId           用户维度，-1 = 不限用户（0 是合法用户 id，不是通配）
    * @param ruleId           规则维度，空 = 不限规则
    * @param reason           备注（审计用）
    * @param expiresAtMillis  到期时间，0 = 永不过期

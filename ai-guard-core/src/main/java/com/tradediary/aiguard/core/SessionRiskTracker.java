@@ -82,6 +82,7 @@ public class SessionRiskTracker {
     if (key == null) return RiskState.ZERO;
     long now = System.currentTimeMillis();
     Window w = sessions.computeIfAbsent(key, k -> new Window(now));
+    RiskState result;
     synchronized (w) {
       if (now - w.lastTouch > idleTtlMillis) {
         // 过期窗口重置
@@ -97,11 +98,11 @@ public class SessionRiskTracker {
       }
       recompute(w, now);
       if (w.total > w.peak) w.peak = w.total;
-      RiskState result = new RiskState(w.total, w.turns.size(), w.peak);
-      // 条目锁释放后做全局驱逐（ConcurrentHashMap 本身线程安全）
-      evictIfNeeded(now);
-      return result;
+      result = new RiskState(w.total, w.turns.size(), w.peak);
     }
+    // 全局驱逐在条目锁释放后做：不持窗口锁跑全表扫描，避免放大锁持有时间
+    evictIfNeeded(now);
+    return result;
   }
 
   /** 该内容指纹是否已在窗口内计过分（窗口内保留越久越容易被重复提交命中）。 */
@@ -157,13 +158,17 @@ public class SessionRiskTracker {
   /**
    * 条目级驱逐：size 超过 maxSessions 时按 lastTouch 最旧驱逐。
    * 比 AutoBanManager.evictIfNeeded 简单：不区分"活/死"条目，过期窗口已在 add/peek 里清除。
+   * <p>
+   * 滞回批量（与 SessionAccumulator 同方案）：触顶后一次清到容量的 90%，
+   * 把 O(n log n) 全表排序从"每请求"摊还为"每 10% 容量一批新会话"，
+   * 防攻击者用海量新 sessionKey 把 CPU 吃满。
    */
   private void evictIfNeeded(long now) {
     if (sessions.size() <= maxSessions) return;
-    // 一轮找出最旧的 N 个驱逐
+    int target = Math.max(1, maxSessions - Math.max(1, maxSessions / 10));
     List<Map.Entry<String, Window>> order = new ArrayList<>(sessions.entrySet());
     order.sort((a, b) -> Long.compare(a.getValue().lastTouch, b.getValue().lastTouch));
-    int excess = sessions.size() - maxSessions;
+    int excess = sessions.size() - target;
     for (int i = 0; i < excess && i < order.size(); i++) {
       sessions.remove(order.get(i).getKey());
     }

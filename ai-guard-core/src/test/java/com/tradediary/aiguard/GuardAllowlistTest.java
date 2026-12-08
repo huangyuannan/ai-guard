@@ -21,10 +21,18 @@ class GuardAllowlistTest {
   @Test
   void globalUserDimension() {
     GuardAllowlist list = new GuardAllowlist(100);
-    list.add(0, "io-cn-1", "全局误报", 0);
+    list.add(-1, "io-cn-1", "全局误报", 0);
     assertTrue(list.isExempt(7, "io-cn-1"));
     assertTrue(list.isExempt(999, "io-cn-1"));
     assertFalse(list.isExempt(7, "io-cn-2"));
+  }
+
+  @Test
+  void userZeroIsRegularUserNotWildcard() {
+    GuardAllowlist list = new GuardAllowlist(100);
+    list.add(0, "io-cn-1", "用户0专属豁免", 0);
+    assertTrue(list.isExempt(0, "io-cn-1"));
+    assertFalse(list.isExempt(7, "io-cn-1"), "userId=0 是合法用户，不应豁免其他用户");
   }
 
   @Test

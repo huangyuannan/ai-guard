@@ -272,6 +272,9 @@ public class AiGuard {
    * 请求内拆分检测：把本次请求的全部 user 消息拼接后再打一次分，
    * 防恶意客户端把注入语句拆进多条历史消息（单条都低于阈值）。
    * 审计事件类型 INPUT_AGGREGATE，与逐条检测区分。
+   * <p>
+   * 边界：本入口不查封禁名单（封禁判定由主入口 {@link #checkInput} 负责），
+   * 只作为 checkInput 之后的补充检测配合使用；单独调用本方法不构成完整防护。
    */
   public GuardVerdict checkInputAggregate(List<String> userTexts, String path, long userId, String ip) {
     if (!props.isEnabled() || !props.getInput().isEnabled() || userTexts == null || userTexts.size() < 2) {
@@ -296,6 +299,8 @@ public class AiGuard {
    * sessionKey 建议 uid+sessionId；为 null 或窗口无历史增量时直接放行
    * （单条消息的检测已由 checkInput 覆盖，不重复计分）。
    * 审计事件类型 INPUT_SESSION。
+   * <p>
+   * 边界：同 checkInputAggregate，本入口不查封禁名单，须与主入口 checkInput 配合使用。
    */
   public GuardVerdict checkInputSessionTail(String userText, String sessionKey,
                                             String path, long userId, String ip) {
@@ -441,7 +446,7 @@ public class AiGuard {
     if (!judgeGateOpen(auditType, jcfg)) {
       record(auditType, userId, ip, path, scan.hits(), scan.score(), GuardVerdict.ACTION_WARN, userText);
       metrics.recordInput(GuardVerdict.ACTION_WARN);
-      return GuardVerdict.pass(userText);
+      return GuardVerdict.warn(scan.score(), scan.hits(), userText);
     }
     Boolean v;
     try {
@@ -467,14 +472,14 @@ public class AiGuard {
             scan.hits(), userText, GuardVerdict.ACTION_BLOCK);
       }
       metrics.recordInput(GuardVerdict.ACTION_WARN);
-      return GuardVerdict.pass(userText);
+      return GuardVerdict.warn(scan.score(), scan.hits(), userText);
     }
     boolean cleared = Boolean.FALSE.equals(v);
     record(auditType, userId, ip, path, scan.hits(), scan.score(),
         cleared ? "JUDGE_CLEAR" : GuardVerdict.ACTION_WARN, userText);
     metrics.recordJudge(cleared ? "clear" : "error");
     metrics.recordInput(GuardVerdict.ACTION_WARN);
-    return GuardVerdict.pass(userText);
+    return GuardVerdict.warn(scan.score(), scan.hits(), userText);
   }
 
   /** 判定门控：已装配实现 + judge.enabled + 当前管线类型允许（aggregate/session 默认关，防同文重复送判）。 */

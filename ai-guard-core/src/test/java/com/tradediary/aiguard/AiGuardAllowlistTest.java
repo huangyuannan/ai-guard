@@ -107,7 +107,7 @@ class AiGuardAllowlistTest {
   void globalExemptionAppliesToAllUsers() {
     AiGuardConfig p = props(true);
     GuardAllowlist list = new GuardAllowlist(100);
-    list.add(0, "", "全部豁免", 0);
+    list.add(-1, "", "全部豁免", 0);
     AiGuard g = guard(p, new AiGuardInputTest.CapturingAudit(), list);
     assertFalse(g.checkInput(INJECT, "/api/ai/chat", 7, "1.1.1.1").blocked());
     assertFalse(g.checkInput(INJECT, "/api/ai/chat", 8, "1.1.1.1").blocked());

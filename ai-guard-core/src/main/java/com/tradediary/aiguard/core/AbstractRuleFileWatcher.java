@@ -40,6 +40,8 @@ public abstract class AbstractRuleFileWatcher {
   protected final ScheduledExecutorService executor;
   protected final byte[] signingKey; // null = 不校验签名
   protected volatile long lastModified;
+  /** 与 mtime 联合判变更：mtime 秒级粒度文件系统上，同秒二次修改只比 mtime 会漏 */
+  protected volatile long lastSize;
 
   protected AbstractRuleFileWatcher(AiGuardConfig props) {
     File f = resolveFile(props.getRulesFile());
@@ -65,6 +67,7 @@ public abstract class AbstractRuleFileWatcher {
     }
     this.signingKey = keyBytes;
     this.lastModified = f.lastModified();
+    this.lastSize = f.length();
     Duration iv = props.getRulesWatchInterval();
     long ms = iv == null ? 5000L : Math.max(500L, iv.toMillis());
     this.executor = Executors.newSingleThreadScheduledExecutor(r -> {
@@ -116,23 +119,29 @@ public abstract class AbstractRuleFileWatcher {
   public boolean reloadNow() {
     if (disabled || reloader == null) return false;
     try {
+      // 先记 mtime/size 再读内容：读取期间文件又变时，基线仍是旧值，下轮 poll 能再发现（宁可多重载一次，不可漏）
+      long lm = file.lastModified();
+      long ls = file.length();
       byte[] raw = readAll(file);
       if (signingKey != null && !verifySignature(raw)) {
         log.warn("[ai-guard] 规则文件手动重载拒绝：签名校验失败");
         return false;
       }
-      return doReload(raw);
+      return doReload(raw, lm, ls);
     } catch (Exception e) {
       log.warn("[ai-guard] 规则文件手动重载失败: {}", e.toString());
       return false;
     }
   }
 
-  /** 执行重载（已做签名校验）。 */
-  private boolean doReload(byte[] raw) {
+  /** 执行重载（已做签名校验）；成功后把基线更新为本次读取对应的 mtime/size。 */
+  private boolean doReload(byte[] raw, long lm, long ls) {
     try (InputStream in = new java.io.ByteArrayInputStream(raw)) {
       boolean ok = reloader.reload(in);
-      if (ok) lastModified = file.lastModified();
+      if (ok) {
+        lastModified = lm;
+        lastSize = ls;
+      }
       return ok;
     } catch (Exception e) {
       log.warn("[ai-guard] 规则文件 reload 失败: {}", e.toString());
@@ -153,7 +162,10 @@ public abstract class AbstractRuleFileWatcher {
       Mac mac = Mac.getInstance("HmacSHA256");
       mac.init(new SecretKeySpec(signingKey, "HmacSHA256"));
       String actual = Base64.getEncoder().encodeToString(mac.doFinal(raw));
-      boolean ok = actual.equals(expected);
+      // 常数时间比较，防按字节旁路（本地文件场景风险极低，属规范修正）
+      boolean ok = java.security.MessageDigest.isEqual(
+          actual.getBytes(java.nio.charset.StandardCharsets.UTF_8),
+          expected.getBytes(java.nio.charset.StandardCharsets.UTF_8));
       if (!ok) {
         log.warn("[ai-guard] 签名校验失败：HMAC-SHA256 不匹配，拒绝 reload");
       }
@@ -168,14 +180,16 @@ public abstract class AbstractRuleFileWatcher {
     if (reloader == null) return; // 子类尚未 setReloader
     try {
       long lm = file.lastModified();
-      if (lm == lastModified) return;
-      log.info("[ai-guard] 规则文件 mtime 变化: old={} new={}, 尝试 reload", lastModified, lm);
+      long ls = file.length();
+      if (lm == lastModified && ls == lastSize) return;
+      log.info("[ai-guard] 规则文件变化: old mtime={} size={}, new mtime={} size={}, 尝试 reload",
+          lastModified, lastSize, lm, ls);
       byte[] raw = readAll(file);
       if (signingKey != null && !verifySignature(raw)) {
         log.warn("[ai-guard] 签名不匹配，跳过本次 reload");
         return;
       }
-      boolean ok = doReload(raw);
+      boolean ok = doReload(raw, lm, ls);
       log.info("[ai-guard] 规则文件 reload 结果: {}", ok);
     } catch (Exception e) {
       log.warn("[ai-guard] 规则文件轮询异常: {}", e.toString());

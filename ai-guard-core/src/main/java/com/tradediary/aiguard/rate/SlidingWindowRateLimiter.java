@@ -70,8 +70,9 @@ public class SlidingWindowRateLimiter implements RateLimiter {
   }
 
   /**
-   * 超容量时：优先清窗口内已无记录的死 key，仍超限则一次性批量驱逐最近访问最旧的 key
-   * 到 maxKeys（单趟收集+排序，避免攻击场景下每请求全表扫描逐个删除的 O(n)/请求退化）。
+   * 超容量时：优先清窗口内已无记录的死 key，仍超限则一次性批量驱逐到 maxKeys 的 90%
+   * （滞回水位，与 SessionAccumulator 同方案）：单趟收集+排序，且触顶后不会
+   * "每来一个新 key 就再全表扫描一趟"——攻击流量下驱逐成本被 10% 容量摊薄。
    */
   private void evictStaleOrOldest(long now, long windowMs) {
     if (windows.size() <= maxKeys) return;
@@ -88,7 +89,8 @@ public class SlidingWindowRateLimiter implements RateLimiter {
       lastSeen.put(e.getKey(), last);
       return false;
     });
-    int excess = windows.size() - maxKeys;
+    int target = Math.max(1, maxKeys - Math.max(1, maxKeys / 10));
+    int excess = windows.size() - target;
     if (excess <= 0) return;
     List<Map.Entry<String, Long>> order = new java.util.ArrayList<>(lastSeen.entrySet());
     order.sort(Map.Entry.comparingByValue()); // 最旧访问在前
