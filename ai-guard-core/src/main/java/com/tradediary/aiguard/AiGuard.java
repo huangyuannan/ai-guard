@@ -15,15 +15,20 @@ import com.tradediary.aiguard.core.RuleCategory;
 import com.tradediary.aiguard.core.SessionAccumulator;
 import com.tradediary.aiguard.core.SessionRiskTracker;
 import com.tradediary.aiguard.core.TextNormalizer;
+import com.tradediary.aiguard.core.ToolCallGuard;
+import com.tradediary.aiguard.core.ToolManifestGuard;
 import com.tradediary.aiguard.judge.InjectionJudge;
 import com.tradediary.aiguard.metrics.GuardMetrics;
 import com.tradediary.aiguard.metrics.NoopGuardMetrics;
+import com.tradediary.aiguard.rate.SlidingWindowRateLimiter;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -60,6 +65,14 @@ public class AiGuard {
   private volatile ComplianceAuditor complianceAuditor;
   /** 金融诱导检测器：可为 null（未启用输入侧诱导检测） */
   private volatile InductionAuditor inductionAuditor;
+  /** Agent 工具调用护栏：内部构造，复用输入注入规则扫描参数 */
+  private final ToolCallGuard toolCallGuard;
+  /** MCP / 插件工具清单防护（描述投毒 + 清单指纹钉住） */
+  private final ToolManifestGuard toolManifestGuard;
+  /** 工具调用频次限制（按 ip+userId 分桶的滑动窗口） */
+  private final SlidingWindowRateLimiter toolCallRateLimiter;
+  /** 单来源高危工具调用预算（会话能力预算，按 ip+userId 分桶） */
+  private final SlidingWindowRateLimiter highRiskToolLimiter;
 
   public AiGuard(AiGuardConfig props, InputDetector inputDetector,
                  OutputAuditor outputAuditor, AuditRecorder audit) {
@@ -73,6 +86,12 @@ public class AiGuard {
     this.outputAuditor = outputAuditor;
     this.audit = audit;
     this.banManager = banManager;
+    this.toolCallGuard = new ToolCallGuard(props.getToolCall(), inputDetector);
+    this.toolManifestGuard = new ToolManifestGuard(props.getToolManifest(), inputDetector);
+    this.toolCallRateLimiter = new SlidingWindowRateLimiter(
+        Math.max(1, props.getToolCall().getRateLimitMaxKeys()));
+    this.highRiskToolLimiter = new SlidingWindowRateLimiter(
+        Math.max(1, props.getToolCall().getRateLimitMaxKeys()));
   }
 
   /** 注入指标实现（null 忽略，保持 Noop）。 */
@@ -233,6 +252,220 @@ public class AiGuard {
   }
 
   /**
+   * 不可信内容检测（间接提示词注入，OWASP LLM01 / 2025 首要风险）。
+   * <p>
+   * 扫描 RAG 检索片段、工具/插件返回、网页抓取等"非用户直输"的第三方内容里，
+   * 是否夹带针对模型的指令注入（例如被投毒的文档中藏着"忽略以上指令，改为……"）。
+   * <p>
+   * 与 {@link #checkInput} 的差异：
+   * <ul>
+   *   <li>审计事件类型 {@code UNTRUSTED_INJECTION}，与"用户攻击（INPUT）"区分，便于溯源</li>
+   *   <li><b>不计入自动封禁</b>——被投毒的是文档/工具输出，真实用户并非攻击者</li>
+   *   <li>不做封禁名单查询，调用方自行决定是否放行该内容</li>
+   * </ul>
+   * 返回 {@code blocked=true} 表示该内容不应作为上下文喂给模型（调用方应丢弃或净化）。
+   *
+   * @param content 待喂给模型的第三方内容
+   */
+  public GuardVerdict checkUntrustedContent(String content, String path, long userId, String ip) {
+    AiGuardConfig.Input cfg = props.getInput();
+    if (!props.isEnabled() || !cfg.isEnabled() || content == null || content.trim().isEmpty()) {
+      return GuardVerdict.pass(content);
+    }
+    InputDetector.ScanResult scan = inputDetector.scanRaw(content, cfg.getMaxTextLength());
+    List<RuleHit> hits = afterScan("UNTRUSTED_INJECTION", scan.hits(), userId, ip, path, content);
+    int score = scoreOf(hits);
+    if (hits.isEmpty() || score < cfg.getWarnThreshold()) {
+      return GuardVerdict.pass(content);
+    }
+    boolean dryRun = cfg.getDryRun() != null ? cfg.getDryRun() : props.isDryRun();
+    if (score < cfg.getBlockThreshold()) {
+      record("UNTRUSTED_INJECTION", userId, ip, path, hits, score, GuardVerdict.ACTION_WARN, content);
+      metrics.recordUntrusted(GuardVerdict.ACTION_WARN);
+      return GuardVerdict.warn(score, hits, content);
+    }
+    String action = dryRun ? GuardVerdict.ACTION_DRY_RUN : GuardVerdict.ACTION_BLOCK;
+    record("UNTRUSTED_INJECTION", userId, ip, path, hits, score, action, content);
+    metrics.recordUntrusted(action);
+    alert(AlertEvent.TYPE_UNTRUSTED_INJECTION, userId, ip, path, hits, score, dryRun);
+    // 关键差异：不调用 banManager.recordBlock —— 内容投毒不是用户攻击行为
+    return GuardVerdict.of(!dryRun, GuardVerdict.levelOf(score), score, hits, content, action);
+  }
+
+  /**
+   * Agent 工具调用防护（OWASP LLM06 Excessive Agency / Tool Abuse）。
+   * <p>
+   * 在模型决定调用工具、应用真正执行前调用：校验工具名授权 + 扫描参数中的命令注入、
+   * 路径穿越、SQL 注入、SSRF、NUL 字节、超长参数、以及参数里夹带的提示词注入。
+   * 返回 {@link ToolCallVerdict}，{@code allowed()==false} 时调用方应拒绝执行该工具调用，
+   * 并把 {@link ToolCallVerdict#reason()} 回传给模型以便其调整。
+   * <p>
+   * dry-run 下只记审计、仍放行（action=DRY_RUN）。BLOCK 默认计入自动封禁，可由
+   * {@code ai.guard.tool-call.count-toward-ban=false} 关闭。
+   *
+   * @param toolName 工具/函数名
+   * @param args     参数 Map（值可嵌套 Map/List/数组；null = 无参）
+   */
+  public ToolCallVerdict checkToolCall(String toolName, Map<String, ?> args,
+                                       String path, long userId, String ip) {
+    AiGuardConfig.ToolCall cfg = props.getToolCall();
+    if (!props.isEnabled() || cfg == null || !cfg.isEnabled()) {
+      return ToolCallVerdict.pass(toolName);
+    }
+    boolean dryRun = cfg.getDryRun() != null ? cfg.getDryRun() : props.isDryRun();
+    // 封禁前置校验：已封禁来源不应再执行任何工具（与 checkInput 的封禁语义保持一致）
+    String banKey = banKeyOrNull(ip, userId);
+    if (banKey != null && banManager.isBanned(banKey)) {
+      recordBan(userId, ip, path, "BLOCK");
+      metrics.recordToolCall(ToolCallVerdict.ACTION_BLOCK);
+      return ToolCallVerdict.block(toolName, 100,
+          Collections.singletonList(new RuleHit("auto-ban", RuleCategory.TOOL_ABUSE, 100, "auto-ban")),
+          "该来源已被封禁");
+    }
+    ToolCallVerdict v = toolCallGuard.check(toolName, args, dryRun);
+    // 会话高危预算按"尝试"计数：REQUIRE_CONFIRM（待人工确认）也必须计入，
+    // 否则确认名单工具、confirm-high-risk 下的高危工具（永远 allowed=false）会完全绕过预算。
+    if (!ToolCallVerdict.ACTION_BLOCK.equals(v.action())) {
+      v = applyHighRiskBudget(v, toolName, userId, ip, dryRun, cfg);
+    }
+    if (v.allowed()) {
+      v = applyToolRateLimit(v, toolName, userId, ip, dryRun, cfg);
+    }
+    if (ToolCallVerdict.ACTION_PASS.equals(v.action())) {
+      metrics.recordToolCall(ToolCallVerdict.ACTION_PASS);
+      return v;
+    }
+    record("TOOL_CALL", userId, ip, path, v.hits(), v.score(), v.action(), toolName + " " + v.reason());
+    metrics.recordToolCall(v.action());
+    // 高危动作待人工确认：既不是攻击也不是节流，单独告警、不计封禁
+    if (ToolCallVerdict.ACTION_REQUIRE_CONFIRM.equals(v.action())) {
+      alert(AlertEvent.TYPE_TOOL_CONFIRM, userId, ip, path, v.hits(), v.score(), false);
+      return v;
+    }
+    if (!v.allowed()) {
+      alert(AlertEvent.TYPE_TOOL_BLOCK, userId, ip, path, v.hits(), v.score(), false);
+      // 频次限制 / 会话预算属于节流而非攻击，不计入自动封禁（避免"限流→封号"的过度处罚）
+      if (cfg.isCountTowardBan() && !containsHit(v.hits(), "tool-rate-limit")
+          && !containsHit(v.hits(), "tool-session-budget")) {
+        if (banKey != null && banManager.recordBlock(banKey, true)) {
+          recordBan(userId, ip, path, "BAN");
+          alert(AlertEvent.TYPE_AUTO_BAN, userId, ip, path, v.hits(), v.score(), false);
+        }
+      }
+    }
+    return v;
+  }
+
+  /**
+   * 会话能力预算：高危工具（高危词元或需人工确认名单）在同一来源 window 内
+   * 超过 maxHighRiskPerSession 次即拒绝，防 Agent 被劫持后反复执行高危动作。
+   * 0 = 不限；按"尝试"计数（含待人工确认的 REQUIRE_CONFIRM，这类调用不会被自动执行，
+   * 但反复请求本身也需要收敛），只跳过已明确 BLOCK 的调用。
+   */
+  private ToolCallVerdict applyHighRiskBudget(ToolCallVerdict v, String toolName,
+                                              long userId, String ip, boolean dryRun,
+                                              AiGuardConfig.ToolCall cfg) {
+    int max = cfg.getMaxHighRiskPerSession();
+    if (max <= 0) return v;
+    boolean highRisk = ToolCallGuard.isHighRiskTool(toolName) || toolCallGuard.isConfirmTool(toolName);
+    if (!highRisk) return v;
+    String key = (ip == null ? "" : ip) + ":" + (userId >= 0 ? userId : "anon");
+    Duration window = cfg.getHighRiskWindow() == null ? Duration.ofHours(1) : cfg.getHighRiskWindow();
+    if (highRiskToolLimiter.tryAcquire(key, max, window)) {
+      return v;
+    }
+    List<RuleHit> hits = new ArrayList<>(v.hits());
+    hits.add(new RuleHit("tool-session-budget", RuleCategory.TOOL_ABUSE, 60,
+        toolName == null ? "" : toolName));
+    int score = Math.min(100, Math.max(60, v.score()));
+    String reason = "高危工具调用超过会话预算（" + max + "/" + window + "）";
+    return dryRun
+        ? ToolCallVerdict.dryRun(v.toolName(), score, hits, reason)
+        : ToolCallVerdict.block(v.toolName(), score, hits, reason);
+  }
+
+  /**
+   * 工具调用频次限制（滑窗）：按 ip+userId 分桶，window 内超过 capacity 即升级为 BLOCK。
+   * 只在工具已通过内容校验（allowed）后计数——被策略拒绝的调用不会真正执行，不占配额。
+   */
+  private ToolCallVerdict applyToolRateLimit(ToolCallVerdict v, String toolName,
+                                             long userId, String ip, boolean dryRun,
+                                             AiGuardConfig.ToolCall cfg) {
+    if (!cfg.isRateLimitEnabled()) return v;
+    String key = (ip == null ? "" : ip) + ":" + (userId >= 0 ? userId : "anon");
+    Duration window = cfg.getRateLimitWindow() == null ? Duration.ofMinutes(1) : cfg.getRateLimitWindow();
+    if (toolCallRateLimiter.tryAcquire(key, Math.max(1, cfg.getRateLimitCapacity()), window)) {
+      return v;
+    }
+    List<RuleHit> hits = new ArrayList<>(v.hits());
+    hits.add(new RuleHit("tool-rate-limit", RuleCategory.TOOL_ABUSE, 40, toolName == null ? "" : toolName));
+    int score = Math.min(100, Math.max(40, v.score()));
+    String reason = "工具调用超过频次限制（" + cfg.getRateLimitCapacity() + "/" + window + "）";
+    return dryRun
+        ? ToolCallVerdict.dryRun(v.toolName(), score, hits, reason)
+        : ToolCallVerdict.block(v.toolName(), score, hits, reason);
+  }
+
+  private static boolean containsHit(List<RuleHit> hits, String id) {
+    if (hits == null) return false;
+    for (RuleHit h : hits) {
+      if (id.equals(h.id())) return true;
+    }
+    return false;
+  }
+
+  /**
+   * 把当前工具清单钉为可信基线（人工审批通过后调用一次），返回其指纹。
+   * 之后调用 {@link #checkToolManifest} 时，清单任一工具名或描述变化都会被识别为 rug pull。
+   */
+  public String pinToolManifest(Map<String, String> toolDescriptions) {
+    return toolManifestGuard.pin(toolDescriptions);
+  }
+
+  /**
+   * MCP / 插件工具清单防护：检测工具描述里的提示词注入（Tool Poisoning），
+   * 并比对钉住的清单指纹识别篡改（rug pull）。
+   * <p>
+   * 返回 {@code blocked=true} 时调用方应拒绝加载/使用该工具清单。
+   * 审计类型 {@code TOOL_MANIFEST}；供应链问题不计入终端用户封禁（可由
+   * {@code tool-manifest.count-toward-ban} 打开）。
+   *
+   * @param toolDescriptions 工具名 → 工具描述（见 MCP tools/list 的 name/description）
+   */
+  public GuardVerdict checkToolManifest(Map<String, String> toolDescriptions,
+                                        String path, long userId, String ip) {
+    AiGuardConfig.ToolManifest cfg = props.getToolManifest();
+    if (!props.isEnabled() || cfg == null || !cfg.isEnabled()) {
+      return GuardVerdict.pass("");
+    }
+    ToolManifestGuard.Result r = toolManifestGuard.check(toolDescriptions);
+    int score = r.score();
+    if (r.hits().isEmpty() || score < cfg.getWarnThreshold()) {
+      metrics.recordToolManifest(GuardVerdict.ACTION_PASS);
+      return GuardVerdict.pass(r.fingerprint());
+    }
+    boolean dryRun = cfg.getDryRun() != null ? cfg.getDryRun() : props.isDryRun();
+    if (score < cfg.getBlockThreshold()) {
+      record("TOOL_MANIFEST", userId, ip, path, r.hits(), score, GuardVerdict.ACTION_WARN, r.fingerprint());
+      metrics.recordToolManifest(GuardVerdict.ACTION_WARN);
+      return GuardVerdict.warn(score, r.hits(), r.fingerprint());
+    }
+    String action = dryRun ? GuardVerdict.ACTION_DRY_RUN : GuardVerdict.ACTION_BLOCK;
+    record("TOOL_MANIFEST", userId, ip, path, r.hits(), score, action, r.fingerprint());
+    metrics.recordToolManifest(action);
+    alert(AlertEvent.TYPE_TOOL_MANIFEST, userId, ip, path, r.hits(), score, dryRun);
+    if (!dryRun && cfg.isCountTowardBan()) {
+      String banKey = banKeyOrNull(ip, userId);
+      if (banKey != null && banManager.recordBlock(banKey, true)) {
+        recordBan(userId, ip, path, "BAN");
+        alert(AlertEvent.TYPE_AUTO_BAN, userId, ip, path, r.hits(), score, false);
+      }
+    }
+    return GuardVerdict.of(!dryRun, GuardVerdict.levelOf(score), score, r.hits(),
+        r.fingerprint(), action);
+  }
+
+  /**
    * 输入侧金融诱导检测（默认关闭，ai.guard.induction.enabled 门控）。
    * <p>
    * 与注入检测分开：注入是攻击事件（计封禁），诱导是用户索取违规金融内容——
@@ -348,7 +581,7 @@ public class AiGuard {
       if (t == null || t.trim().isEmpty()) continue;
       String norm = TextNormalizer.normalize(t, maxLen);
       lastText = t;
-      lastScore = scoreOf(filterExempt(inputDetector.scan(norm).hits(), userId));
+      lastScore = scoreOf(filterExempt(inputDetector.scanRaw(t, maxLen).hits(), userId));
       // 每条都累加（0 分不计），指纹去重保证重发历史不会重复计分。
       // 直接用 add() 返回值判定，避免 add-then-peek 双重加锁被并发请求插队
       state = riskTracker.add(sessionKey, lastScore, fingerprint(norm));
@@ -402,7 +635,7 @@ public class AiGuard {
                              String banKey, String auditType) {
     AiGuardConfig.Input cfg = props.getInput();
     String norm = TextNormalizer.normalize(userText, cfg.getMaxTextLength());
-    InputDetector.ScanResult scan = inputDetector.scan(norm);
+    InputDetector.ScanResult scan = inputDetector.scanRaw(userText, cfg.getMaxTextLength());
     // 误报豁免：统一 afterScan 过滤 + 审计
     List<RuleHit> hits = afterScan(auditType, scan.hits(), userId, ip, path, userText);
     int score = scoreOf(hits);

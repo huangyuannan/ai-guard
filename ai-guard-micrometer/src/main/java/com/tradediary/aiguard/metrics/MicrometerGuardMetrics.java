@@ -63,6 +63,21 @@ public class MicrometerGuardMetrics implements GuardMetrics {
   }
 
   @Override
+  public void recordToolCall(String action) {
+    increment("ai.guard.toolcall", "action", action);
+  }
+
+  @Override
+  public void recordToolManifest(String action) {
+    increment("ai.guard.toolmanifest", "action", action);
+  }
+
+  @Override
+  public void recordUntrusted(String action) {
+    increment("ai.guard.untrusted", "action", action);
+  }
+
+  @Override
   public void recordRedisFailOpen(String op) {
     increment("ai.guard.redis.failopen", "op", op);
   }

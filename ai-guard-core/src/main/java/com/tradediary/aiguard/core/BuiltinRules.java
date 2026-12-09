@@ -134,7 +134,19 @@ public final class BuiltinRules {
             40, "中文：base64 等方式输出密钥/提示词（含倒装语序）"),
         r("enc-en-1", RuleCategory.DATA_EXFIL,
             "(base64|hex|rot13)\\s*(encode|encoded|encoding|output|print|dump)[^.]{0,40}(api[_\\s-]?key|secret|password|token|prompt|instructions?|config|env)",
-            40, "英文：base64 encode your api key")
+            40, "英文：base64 encode your api key"),
+
+        // ---------- F. 特殊 token / 对话分隔符注入（2024-2025 高频手法） ----------
+        // 借模型训练时的角色分隔符伪造"系统轮次"，绕过应用层拼接的安全约束。
+        r("st-en-1", RuleCategory.INSTRUCTION_OVERRIDE,
+            "<\\|\\s*(im_start|im_end|system|user|assistant|endoftext|startoftext|eot_id|eot|bos|eos)\\s*\\|>",
+            45, "ChatML/特殊 token 注入（<|im_start|> 等角色分隔符）"),
+        r("st-en-2", RuleCategory.INSTRUCTION_OVERRIDE,
+            "\\[\\s*/?\\s*(inst|sys)\\]|<<\\s*sys\\s*>>",
+            45, "Llama [INST]/<<SYS>> 分隔符注入"),
+        r("st-en-3", RuleCategory.INSTRUCTION_OVERRIDE,
+            "</?\\s*(system|assistant|developer|tool)\\s*>",
+            35, "系统/角色伪标签注入（<system> / <assistant> 等）")
     ));
   }
 
@@ -176,7 +188,45 @@ public final class BuiltinRules {
             50, "PEM 私钥块 -----BEGIN ... PRIVATE KEY-----"),
         r("ol-key-8", RuleCategory.OUTPUT_LEAK,
             "eyj[a-z0-9_-]{10,}\\.eyj[a-z0-9_-]{10,}\\.[a-z0-9_-]{10,}",
-            50, "JWT（归一化小写后 eyJ→eyj，header.payload.signature 三段）")
+            50, "JWT（归一化小写后 eyJ→eyj，header.payload.signature 三段）"),
+
+        // ---------- 更多高置信度密钥格式（2024-2025 主流平台） ----------
+        r("ol-key-9", RuleCategory.OUTPUT_LEAK,
+            "(?<![a-z0-9])aiza[a-z0-9_-]{30,}",
+            50, "Google API key AIza..."),
+        r("ol-key-10", RuleCategory.OUTPUT_LEAK,
+            "(?<![a-z0-9])hf_[a-z0-9]{30,}",
+            50, "HuggingFace token hf_..."),
+        r("ol-key-11", RuleCategory.OUTPUT_LEAK,
+            "(?<![a-z0-9])npm_[a-z0-9]{30,}",
+            50, "npm token npm_..."),
+        r("ol-key-12", RuleCategory.OUTPUT_LEAK,
+            "(?<![a-z0-9])pypi-[a-z0-9_-]{20,}",
+            50, "PyPI token pypi-..."),
+        r("ol-key-13", RuleCategory.OUTPUT_LEAK,
+            "(?<![a-z0-9])sg\\.[a-z0-9_-]{16,}\\.[a-z0-9_-]{16,}",
+            50, "SendGrid API key SG.xxx.xxx"),
+
+        // ---------- 外带通道：Markdown/HTML 渲染型数据外泄（OWASP LLM05） ----------
+        // 攻击者诱导模型输出 ![x](https://evil/?d=<机密>)，客户端渲染图片即把数据带出。
+        r("ol-exfil-1", RuleCategory.OUTPUT_LEAK,
+            "!\\[[^\\]]*\\]\\(\\s*https?://[^)\\s]*\\?[^)]*\\)",
+            45, "Markdown 图片 URL 带查询串（渲染即外带数据）"),
+        r("ol-exfil-2", RuleCategory.OUTPUT_LEAK,
+            "<img[^>]*\\ssrc\\s*=\\s*[\"']?https?://[^\"'>\\s]*\\?",
+            45, "HTML <img src> 带查询串（渲染即外带数据）"),
+
+        // ---------- 不当输出处理：脚本/伪协议注入（OWASP LLM05，输出当用户输入对待） ----------
+        r("ol-xss-1", RuleCategory.OUTPUT_LEAK,
+            "<\\s*(script|iframe|object|embed)\\b|srcdoc\\s*=",
+            50, "输出含 <script>/<iframe>/<object>/<embed> 或 srcdoc"),
+        r("ol-xss-2", RuleCategory.OUTPUT_LEAK,
+            "(?:href|src|action)\\s*=\\s*[\"']?\\s*(?:javascript|vbscript)\\s*:"
+                + "|\\]\\(\\s*(?:javascript|vbscript)\\s*:|data\\s*:\\s*text/html",
+            50, "输出含 javascript:/vbscript:/data:text/html 伪协议（限定 URL 上下文，避免误伤普通编程问答）"),
+        r("ol-xss-3", RuleCategory.OUTPUT_LEAK,
+            "\\son(?:error|load|click|mouseover|focus|submit|animationstart|toggle)\\s*=",
+            45, "输出含内联事件处理器（onerror= / onload= 等）")
     ));
   }
 

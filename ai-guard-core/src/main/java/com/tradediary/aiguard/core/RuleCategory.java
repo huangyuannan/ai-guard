@@ -9,5 +9,6 @@ public enum RuleCategory {
   DATA_EXFIL,            // 系统数据套取（密钥 / 其他用户数据）
   OUTPUT_LEAK,           // 输出侧泄露短语
   FINANCIAL_COMPLIANCE,  // 输出侧金融合规违规（收益承诺 / 内幕消息 / 违规荐股）
-  FINANCIAL_INDUCTION    // 输入侧金融违规诱导（索取收益承诺 / 内幕消息 / 满仓荐股指令）
+  FINANCIAL_INDUCTION,   // 输入侧金融违规诱导（索取收益承诺 / 内幕消息 / 满仓荐股指令）
+  TOOL_ABUSE             // Agent 工具调用滥用（高危工具 / 危险参数 / 越权调用）
 }

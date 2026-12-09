@@ -43,6 +43,8 @@ public class AiGuardConfig {
   private Allowlist allowlist = new Allowlist();
   private Compliance compliance = new Compliance();
   private Induction induction = new Induction();
+  private ToolCall toolCall = new ToolCall();
+  private ToolManifest toolManifest = new ToolManifest();
 
   public static class Input {
     private boolean enabled = true;
@@ -54,6 +56,11 @@ public class AiGuardConfig {
     private int warnThreshold = 20;
     /** 超长文本先截断再归一化/匹配（防 ReDoS/性能，限制攻击者可控的归一化成本） */
     private int maxTextLength = 8000;
+    /**
+     * 编码/变形载荷解码检测：对 Base64 / 十六进制 / URL 编码 / ROT13 / 单字符分隔等
+     * 变形的注入载荷解码后再扫描（解码副本只用于检测，不改变原文）。
+     */
+    private boolean decodeObfuscation = true;
     private Rules rules = new Rules();
 
     public boolean isEnabled() { return enabled; }
@@ -66,6 +73,8 @@ public class AiGuardConfig {
     public void setWarnThreshold(int warnThreshold) { this.warnThreshold = warnThreshold; }
     public int getMaxTextLength() { return maxTextLength; }
     public void setMaxTextLength(int maxTextLength) { this.maxTextLength = maxTextLength; }
+    public boolean isDecodeObfuscation() { return decodeObfuscation; }
+    public void setDecodeObfuscation(boolean decodeObfuscation) { this.decodeObfuscation = decodeObfuscation; }
     public Rules getRules() { return rules; }
     public void setRules(Rules rules) { this.rules = rules; }
   }
@@ -529,6 +538,139 @@ public class AiGuardConfig {
     public void setRules(Rules rules) { this.rules = rules; }
   }
 
+  /**
+   * Agent 工具调用防护（OWASP LLM06 Excessive Agency，默认开启，仅当调用方主动调用
+   * {@code AiGuard.checkToolCall} 时才生效，不产生额外开销）。
+   * <p>
+   * 覆盖：工具名黑白名单、高危工具名词元、参数中的命令注入/路径穿越/SQL 注入/SSRF/NUL 字节/
+   * 超长参数、参数内夹带的提示词注入。打分模型与主护栏一致（warn/block 双阈值 + dry-run）。
+   */
+  public static class ToolCall {
+    private boolean enabled = true;
+    /** null = 继承全局 dry-run */
+    private Boolean dryRun;
+    /** 允许名单：非空时仅允许这些工具（大小写不敏感）；空 = 不做白名单限制 */
+    private List<String> allowedTools = new ArrayList<>();
+    /** 禁用名单：命中即拦（优先级高于白名单） */
+    private List<String> deniedTools = new ArrayList<>();
+    /** 高危工具名词元（exec/shell/rm/delete/transfer…）是否硬拦；false = 只 WARN */
+    private boolean blockHighRisk = false;
+    /** 命中分数合计 ≥ 此值 → 仅 WARN（放行但记审计） */
+    private int warnThreshold = 20;
+    /** 命中分数合计 ≥ 此值 → BLOCK（拒绝执行该工具调用） */
+    private int blockThreshold = 40;
+    /** 单个工具调用参数序列化后的最大长度，超出记 tool-arg-too-large */
+    private int maxArgLength = 4000;
+    /** 是否用输入注入规则扫描参数（识别参数里夹带的"忽略以上指令"等） */
+    private boolean scanArgsForInjection = true;
+    /** BLOCK 是否计入自动封禁（同一来源累计触发封禁） */
+    private boolean countTowardBan = true;
+    /** 需人工二次确认的工具名单（高危动作不直接放行，返回 REQUIRE_CONFIRM 由调用方走审批） */
+    private List<String> confirmTools = new ArrayList<>();
+    /** 高危名词元（transfer/delete/exec…）是否也升级为需人工确认；false = 维持 WARN/BLOCK 语义 */
+    private boolean confirmHighRisk = false;
+    /** 单来源在 highRiskWindow 内允许的高危工具调用次数；0 = 不限（会话能力预算） */
+    private int maxHighRiskPerSession = 0;
+    /** 高危工具调用预算窗口 */
+    private Duration highRiskWindow = Duration.ofHours(1);
+    /** 工具调用频次限制：同一来源（ip+userId）window 内最多 capacity 次 */
+    private boolean rateLimitEnabled = true;
+    /** 窗口内允许的工具调用次数 */
+    private int rateLimitCapacity = 30;
+    /** 频次限制窗口 */
+    private Duration rateLimitWindow = Duration.ofMinutes(1);
+    /** 频次限制内存中最多保留的来源 key 数，超限按最久未用驱逐 */
+    private int rateLimitMaxKeys = 10000;
+    /** 工具规则增删（内置规则可停用、可追加自定义） */
+    private Rules rules = new Rules();
+
+    public boolean isEnabled() { return enabled; }
+    public void setEnabled(boolean enabled) { this.enabled = enabled; }
+    public Boolean getDryRun() { return dryRun; }
+    public void setDryRun(Boolean dryRun) { this.dryRun = dryRun; }
+    public List<String> getAllowedTools() { return allowedTools; }
+    public void setAllowedTools(List<String> allowedTools) { this.allowedTools = allowedTools == null ? new ArrayList<String>() : allowedTools; }
+    public List<String> getDeniedTools() { return deniedTools; }
+    public void setDeniedTools(List<String> deniedTools) { this.deniedTools = deniedTools == null ? new ArrayList<String>() : deniedTools; }
+    public boolean isBlockHighRisk() { return blockHighRisk; }
+    public void setBlockHighRisk(boolean blockHighRisk) { this.blockHighRisk = blockHighRisk; }
+    public int getWarnThreshold() { return warnThreshold; }
+    public void setWarnThreshold(int warnThreshold) { this.warnThreshold = warnThreshold; }
+    public int getBlockThreshold() { return blockThreshold; }
+    public void setBlockThreshold(int blockThreshold) { this.blockThreshold = blockThreshold; }
+    public int getMaxArgLength() { return maxArgLength; }
+    public void setMaxArgLength(int maxArgLength) { this.maxArgLength = maxArgLength; }
+    public boolean isScanArgsForInjection() { return scanArgsForInjection; }
+    public void setScanArgsForInjection(boolean scanArgsForInjection) { this.scanArgsForInjection = scanArgsForInjection; }
+    public boolean isCountTowardBan() { return countTowardBan; }
+    public void setCountTowardBan(boolean countTowardBan) { this.countTowardBan = countTowardBan; }
+    public List<String> getConfirmTools() { return confirmTools; }
+    public void setConfirmTools(List<String> confirmTools) {
+      this.confirmTools = confirmTools == null ? new ArrayList<String>() : confirmTools;
+    }
+    public boolean isConfirmHighRisk() { return confirmHighRisk; }
+    public void setConfirmHighRisk(boolean confirmHighRisk) { this.confirmHighRisk = confirmHighRisk; }
+    public int getMaxHighRiskPerSession() { return maxHighRiskPerSession; }
+    public void setMaxHighRiskPerSession(int maxHighRiskPerSession) { this.maxHighRiskPerSession = maxHighRiskPerSession; }
+    public Duration getHighRiskWindow() { return highRiskWindow; }
+    public void setHighRiskWindow(Duration highRiskWindow) { this.highRiskWindow = highRiskWindow; }
+    public boolean isRateLimitEnabled() { return rateLimitEnabled; }
+    public void setRateLimitEnabled(boolean rateLimitEnabled) { this.rateLimitEnabled = rateLimitEnabled; }
+    public int getRateLimitCapacity() { return rateLimitCapacity; }
+    public void setRateLimitCapacity(int rateLimitCapacity) { this.rateLimitCapacity = rateLimitCapacity; }
+    public Duration getRateLimitWindow() { return rateLimitWindow; }
+    public void setRateLimitWindow(Duration rateLimitWindow) { this.rateLimitWindow = rateLimitWindow; }
+    public int getRateLimitMaxKeys() { return rateLimitMaxKeys; }
+    public void setRateLimitMaxKeys(int rateLimitMaxKeys) { this.rateLimitMaxKeys = rateLimitMaxKeys; }
+    public Rules getRules() { return rules; }
+    public void setRules(Rules rules) { if (rules != null) this.rules = rules; }
+  }
+
+  /**
+   * MCP / 插件工具清单防护（2025 年 MCP 生态主要攻击面）。
+   * <p>
+   * 覆盖两类问题：
+   * <ol>
+   *   <li><b>工具描述投毒</b>：恶意工具在 description 里夹带"忽略以上指令…"等提示词注入，
+   *       模型读到工具清单即被劫持（Tool Poisoning）</li>
+   *   <li><b>清单篡改（rug pull）</b>：工具审批通过后偷偷修改描述或参数 schema，
+   *       用指纹钉住（pin）首次确认的清单，后续变更即告警/拦截</li>
+   * </ol>
+   * 默认开启，仅在调用方主动调用 {@code AiGuard.checkToolManifest} 时生效。
+   */
+  public static class ToolManifest {
+    private boolean enabled = true;
+    /** null = 继承全局 dry-run */
+    private Boolean dryRun;
+    /** 描述注入分数 ≥ 此值 → WARN */
+    private int warnThreshold = 20;
+    /** 描述注入分数 / 指纹不匹配 ≥ 此值 → BLOCK */
+    private int blockThreshold = 40;
+    /** 人工确认过的工具清单指纹；空 = 只扫描述、不做变更检测 */
+    private String pinnedFingerprint = "";
+    /** 单个工具描述的最大扫描长度 */
+    private int maxDescriptionLength = 2000;
+    /** 清单变更/投毒是否计入用户自动封禁（默认否：供应链问题不该处罚终端用户） */
+    private boolean countTowardBan = false;
+
+    public boolean isEnabled() { return enabled; }
+    public void setEnabled(boolean enabled) { this.enabled = enabled; }
+    public Boolean getDryRun() { return dryRun; }
+    public void setDryRun(Boolean dryRun) { this.dryRun = dryRun; }
+    public int getWarnThreshold() { return warnThreshold; }
+    public void setWarnThreshold(int warnThreshold) { this.warnThreshold = warnThreshold; }
+    public int getBlockThreshold() { return blockThreshold; }
+    public void setBlockThreshold(int blockThreshold) { this.blockThreshold = blockThreshold; }
+    public String getPinnedFingerprint() { return pinnedFingerprint; }
+    public void setPinnedFingerprint(String pinnedFingerprint) {
+      this.pinnedFingerprint = pinnedFingerprint == null ? "" : pinnedFingerprint;
+    }
+    public int getMaxDescriptionLength() { return maxDescriptionLength; }
+    public void setMaxDescriptionLength(int maxDescriptionLength) { this.maxDescriptionLength = maxDescriptionLength; }
+    public boolean isCountTowardBan() { return countTowardBan; }
+    public void setCountTowardBan(boolean countTowardBan) { this.countTowardBan = countTowardBan; }
+  }
+
   public boolean isEnabled() { return enabled; }
   public void setEnabled(boolean enabled) { this.enabled = enabled; }
   public boolean isDryRun() { return dryRun; }
@@ -569,4 +711,8 @@ public class AiGuardConfig {
   public void setCompliance(Compliance compliance) { if (compliance != null) this.compliance = compliance; }
   public Induction getInduction() { return induction; }
   public void setInduction(Induction induction) { if (induction != null) this.induction = induction; }
+  public ToolCall getToolCall() { return toolCall; }
+  public void setToolCall(ToolCall toolCall) { if (toolCall != null) this.toolCall = toolCall; }
+  public ToolManifest getToolManifest() { return toolManifest; }
+  public void setToolManifest(ToolManifest toolManifest) { if (toolManifest != null) this.toolManifest = toolManifest; }
 }

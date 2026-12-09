@@ -83,6 +83,16 @@ class PiiMaskTest {
     assertEquals("今天大盘涨了 0.5%", PiiMask.mask("今天大盘涨了 0.5%"));
   }
 
+  @Test
+  void masksBankCard() {
+    assertEquals("卡号 6222****0123", PiiMask.mask("卡号 6222021234567890123"));
+  }
+
+  @Test
+  void masksEmail() {
+    assertEquals("邮箱 z***@example.com", PiiMask.mask("邮箱 zhangsan@example.com"));
+  }
+
   // ---------- 审计 snippet 自动打码 ----------
 
   @Test

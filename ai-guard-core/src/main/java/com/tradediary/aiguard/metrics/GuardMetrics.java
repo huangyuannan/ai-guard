@@ -30,6 +30,15 @@ public interface GuardMetrics {
   /** 输入侧金融诱导检测计数：action = WARN/DRY_RUN/BLOCK。default 保旧实现不破。 */
   default void recordInduction(String action) { }
 
+  /** Agent 工具调用防护计数：action = PASS/WARN/DRY_RUN/BLOCK/REQUIRE_CONFIRM。default 保旧实现不破。 */
+  default void recordToolCall(String action) { }
+
+  /** MCP 工具清单防护计数：action = PASS/WARN/DRY_RUN/BLOCK。default 保旧实现不破。 */
+  default void recordToolManifest(String action) { }
+
+  /** 不可信内容（RAG 片段 / 工具返回 / 网页抓取）注入检测计数：action = WARN/DRY_RUN/BLOCK。default 保旧实现不破。 */
+  default void recordUntrusted(String action) { }
+
   /** Redis fail-open 降级计数：op = rate-limit/ban-check/ban-record 等。护栏保护静默失效的唯一可观测信号。 */
   default void recordRedisFailOpen(String op) { }
 

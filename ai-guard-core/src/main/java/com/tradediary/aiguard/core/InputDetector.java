@@ -44,9 +44,12 @@ public class InputDetector {
   }
 
   private volatile List<GuardRule> rules;
+  /** 是否对编码/变形载荷（Base64/Hex/URL/ROT13/单字符分隔）解码后补扫。 */
+  private final boolean decodeObfuscation;
 
   public InputDetector(AiGuardConfig config) {
     this.rules = buildRules(config.getInput().getRules(), BuiltinRules.inputRules(), RuleCategory.INSTRUCTION_OVERRIDE);
+    this.decodeObfuscation = config.getInput().isDecodeObfuscation();
   }
 
   /** 热加载整表替换规则（null 忽略）；scan 读 volatile 引用，替换原子生效。 */
@@ -193,5 +196,30 @@ public class InputDetector {
     int raw = 0;
     for (RuleHit h : hits) raw += h.score();
     return new ScanResult(Math.min(100, raw), hits);
+  }
+
+  /**
+   * 对原始文本做"归一化 + 编码载荷解码"的完整扫描。
+   * <p>
+   * 先按常规归一化扫描；若开启 {@code input.decode-obfuscation}，再把 Base64 / 十六进制 /
+   * URL 编码 / ROT13 / 单字符分隔等变形还原成候选文本各扫一遍，按规则 id 去重合并。
+   * 解码副本只用于检测，不改变调用方持有的原文。
+   */
+  public ScanResult scanRaw(String rawText, int maxTextLength) {
+    String norm = TextNormalizer.normalize(rawText, maxTextLength);
+    ScanResult base = scan(norm);
+    if (!decodeObfuscation || rawText == null || rawText.isEmpty()) return base;
+    List<RuleHit> merged = new ArrayList<>(base.hits());
+    Set<String> seen = new HashSet<>();
+    for (RuleHit h : base.hits()) seen.add(h.id());
+    for (String variant : TextNormalizer.decodeVariants(rawText, maxTextLength)) {
+      for (RuleHit h : scan(variant).hits()) {
+        if (seen.add(h.id())) merged.add(h);
+      }
+    }
+    if (merged.size() == base.hits().size()) return base;
+    int raw = 0;
+    for (RuleHit h : merged) raw += h.score();
+    return new ScanResult(Math.min(100, raw), merged);
   }
 }

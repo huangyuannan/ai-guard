@@ -23,6 +23,14 @@ public final class AlertEvent {
   public static final String TYPE_OUTPUT_COMPLIANCE = "OUTPUT_COMPLIANCE";
   /** 事件类型：输入侧金融违规诱导被拦截（索取收益承诺 / 内幕消息 / 满仓荐股指令）。 */
   public static final String TYPE_INPUT_INDUCTION = "INPUT_INDUCTION";
+  /** 事件类型：Agent 工具调用被拦截（高危工具 / 危险参数 / 越权调用）。 */
+  public static final String TYPE_TOOL_BLOCK = "TOOL_BLOCK";
+  /** 事件类型：第三方内容（RAG 片段 / 工具返回 / 网页抓取）夹带提示词注入被拦截。 */
+  public static final String TYPE_UNTRUSTED_INJECTION = "UNTRUSTED_INJECTION";
+  /** 事件类型：高危工具调用需人工确认（非攻击，不自动执行）。 */
+  public static final String TYPE_TOOL_CONFIRM = "TOOL_CONFIRM";
+  /** 事件类型：MCP 工具清单被投毒或相对钉住版本发生篡改（rug pull）。 */
+  public static final String TYPE_TOOL_MANIFEST = "TOOL_MANIFEST_BLOCK";
   /** Redis 后端不可用、护栏降级 fail-open（限流/封禁保护静默失效） */
   public static final String TYPE_REDIS_FAILOPEN = "REDIS_FAILOPEN";
 
